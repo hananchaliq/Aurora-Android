@@ -235,7 +235,103 @@ class YTMusicClient(private val authStore: YTMusicAuthStore) {
         val cols = mutableListOf<MusicCollectionItem>()
         collectRenderers(data, mutableListOf(), cols)
         cols.distinctBy { it.id }
+            .filterNot { it.title.trim().equals(AuroraCloudSync.VAULT_PLAYLIST_TITLE, ignoreCase = true) }
     }.getOrElse { emptyList() }
+
+    /**
+     * Reads the hidden private "Aurora Sync Vault" playlist description for 3-device sync.
+     */
+    suspend fun readAuroraSyncVault(): Pair<String?, String?> = runCatching {
+        if (!authStore.getSummary().isSignedIn) return null to null
+        val listData = postInnerTube("browse", mapOf("browseId" to JsonPrimitive("FEmusic_liked_playlists")))
+        val allCols = mutableListOf<MusicCollectionItem>()
+        collectRenderers(listData, mutableListOf(), allCols)
+        val vault = allCols.firstOrNull {
+            it.title.trim().equals(AuroraCloudSync.VAULT_PLAYLIST_TITLE, ignoreCase = true)
+        } ?: return null to null
+
+        val rawBrowseId = if (vault.browseId.startsWith("VL")) vault.browseId else "VL${vault.browseId}"
+        val cleanId = rawBrowseId.removePrefix("VL")
+        val detail = postInnerTube("browse", mapOf("browseId" to JsonPrimitive(rawBrowseId)))
+        val blob = findSyncBlob(detail)
+        cleanId to blob
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrElse { null to null }
+
+    /**
+     * Creates or updates the hidden private "Aurora Sync Vault" playlist description.
+     */
+    suspend fun writeAuroraSyncVault(
+        encodedBlob: String,
+        knownPlaylistId: String? = null,
+    ): Pair<Boolean, String?> = runCatching {
+        if (!authStore.getSummary().isSignedIn) return false to knownPlaylistId
+        var targetId = knownPlaylistId?.removePrefix("VL")?.takeIf { it.isNotBlank() }
+        if (targetId == null) {
+            targetId = readAuroraSyncVault().first
+        }
+        if (targetId != null) {
+            val actions = kotlinx.serialization.json.buildJsonArray {
+                add(
+                    buildJsonObject {
+                        put("action", "ACTION_SET_PLAYLIST_DESCRIPTION")
+                        put("playlistDescription", encodedBlob)
+                    },
+                )
+            }
+            val editResp = postInnerTube(
+                "browse/edit_playlist",
+                mapOf(
+                    "playlistId" to JsonPrimitive(targetId),
+                    "actions" to actions,
+                ),
+            )
+            val statusStr = editResp["status"]?.jsonPrimitive?.contentOrNull
+            val hasError = editResp.containsKey("error") ||
+                (statusStr != null && !statusStr.equals("STATUS_SUCCEEDED", ignoreCase = true))
+            if (hasError || editResp.isEmpty()) {
+                // Self-heal stale playlist ID if remote vault was deleted externally
+                false to null
+            } else {
+                true to targetId
+            }
+        } else {
+            val created = postInnerTube(
+                "playlist/create",
+                mapOf(
+                    "title" to JsonPrimitive(AuroraCloudSync.VAULT_PLAYLIST_TITLE),
+                    "description" to JsonPrimitive(encodedBlob),
+                    "privacyStatus" to JsonPrimitive("PRIVATE"),
+                ),
+            )
+            val newId = created["playlistId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            (newId != null) to newId
+        }
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrElse { false to null }
+
+    private fun findSyncBlob(el: JsonElement): String? {
+        var best: String? = null
+        fun consider(candidate: String?) {
+            if (candidate != null && candidate.contains(AuroraCloudSync.PREFIX)) {
+                if (best == null || candidate.length > best!!.length) {
+                    best = candidate
+                }
+            }
+        }
+        fun walk(node: JsonElement) {
+            when (node) {
+                is JsonPrimitive -> consider(node.contentOrNull)
+                is JsonArray -> node.forEach(::walk)
+                is JsonObject -> {
+                    if (node.containsKey("runs")) {
+                        consider(extractRunsText(node))
+                    }
+                    node.values.forEach(::walk)
+                }
+            }
+        }
+        walk(el)
+        return best
+    }
 
     suspend fun setLike(videoId: String, like: Boolean): Boolean = runCatching {
         val endpoint = if (like) "like/like" else "like/removelike"

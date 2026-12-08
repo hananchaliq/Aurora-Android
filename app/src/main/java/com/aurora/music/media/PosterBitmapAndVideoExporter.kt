@@ -23,12 +23,14 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.aurora.music.data.YTMusicClient
+import com.aurora.music.model.DepthPosterScene
 import com.aurora.music.model.PosterAspect
 import com.aurora.music.model.PosterCardTheme
 import com.aurora.music.model.PosterTemplate
 import com.aurora.music.model.Track
 import com.aurora.music.model.formatDuration
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
@@ -71,6 +73,7 @@ object PosterBitmapAndVideoExporter {
                 count++
             }
         }
+        if (small !== bmp) small.recycle()
         if (count <= 0L) return Color.parseColor("#4B3B3A")
         val r = ((rSum / count).toInt() * 0.62f + 22f).toInt().coerceIn(32, 132)
         val g = ((gSum / count).toInt() * 0.62f + 18f).toInt().coerceIn(28, 122)
@@ -93,7 +96,10 @@ object PosterBitmapAndVideoExporter {
         val tiny = Bitmap.createScaledBitmap(src, targetW, targetH, true)
         // Second smooth pass mimics Gaussian softness across all Android API levels (API 26+)
         val mid = Bitmap.createScaledBitmap(tiny, (targetW * 2).coerceAtLeast(48), (targetH * 2).coerceAtLeast(48), true)
-        return Bitmap.createScaledBitmap(mid, targetW, targetH, true)
+        val out = Bitmap.createScaledBitmap(mid, targetW, targetH, true)
+        if (tiny !== src && tiny !== out) tiny.recycle()
+        if (mid !== src && mid !== out) mid.recycle()
+        return out
     }
 
     private fun drawRoundedBitmap(canvas: Canvas, bmp: Bitmap, dst: RectF, radius: Float, paint: Paint) {
@@ -434,6 +440,25 @@ object PosterBitmapAndVideoExporter {
         val activeQuote = options.quote.ifBlank { "Biarkan melodi mengalir di bawah cahaya Aurora." }.take(64)
 
         when (template) {
+            PosterTemplate.DEPTH_COLLAGE -> {
+                val scene = DepthPosterScene(
+                    cards = DepthPosterScene.defaultCardsForTracks(listOf(track)),
+                    showWatermark = options.showWatermark,
+                    depthCutoutEnabled = options.depthCutout,
+                )
+                DepthPosterRenderer.drawDepthCollageOnCanvas(
+                    canvas = canvas,
+                    width = w.toFloat(),
+                    height = h.toFloat(),
+                    scene = scene,
+                    customPhoto = customPhotoBitmap,
+                    subjectCutout = null,
+                    artworksByTrackId = artworkBitmap?.let { mapOf(track.id to it) }.orEmpty(),
+                    animationPhase = null,
+                )
+                return out
+            }
+
             PosterTemplate.AUVALYS_CARD -> {
                 // Exact viral TikTok Auvalys rounded frosted player card (Image 2 faithful!)
                 val cardW = min(w * 0.78f, h * 0.62f)
@@ -480,7 +505,7 @@ object PosterBitmapAndVideoExporter {
                         if (x <= -40f) wave.moveTo(x, py) else wave.lineTo(x, py)
                         x += 24f
                     }
-                    paint.color = Color.argb(42 + (row % 5) * 14, 215, 232, 255)
+                    paint.color = Color.argb(42 + (row.mod(5)) * 14, 215, 232, 255)
                     canvas.drawPath(wave, paint)
                 }
                 paint.style = Paint.Style.FILL
@@ -893,15 +918,20 @@ object PosterBitmapAndVideoExporter {
             val extractor = MediaExtractor()
             audioExtractor = extractor
             var hasAudio = false
+            var audioDurUs = Long.MAX_VALUE
             runCatching {
                 extractor.setDataSource(tmpAudio.absolutePath)
                 for (i in 0 until extractor.trackCount) {
                     val fmt = extractor.getTrackFormat(i)
                     val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
                     if (mime.startsWith("audio/mp4a")) {
-                        extractor.selectTrack(i)
-                        audioTrackIndex = mux.addTrack(fmt)
-                        hasAudio = true
+                        val dur = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else Long.MAX_VALUE
+                        if (dur > 0L) {
+                            audioDurUs = dur
+                            extractor.selectTrack(i)
+                            audioTrackIndex = mux.addTrack(fmt)
+                            hasAudio = true
+                        }
                         break
                     }
                 }
@@ -923,9 +953,11 @@ object PosterBitmapAndVideoExporter {
                             if (++eosTries > 120) break
                         }
                         outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            videoTrackIndex = mux.addTrack(enc.outputFormat)
-                            mux.start()
-                            muxerStarted = true
+                            if (!muxerStarted) {
+                                videoTrackIndex = mux.addTrack(enc.outputFormat)
+                                mux.start()
+                                muxerStarted = true
+                            }
                         }
                         outIdx >= 0 -> {
                             val encodedData = enc.getOutputBuffer(outIdx)
@@ -945,6 +977,7 @@ object PosterBitmapAndVideoExporter {
             }
 
             for (frame in 0 until totalFrames) {
+                kotlin.coroutines.coroutineContext.ensureActive()
                 val surfaceCanvas = surface.lockHardwareCanvas()
                 try {
                     val progress = frame.toFloat() / totalFrames.toFloat()
@@ -962,7 +995,8 @@ object PosterBitmapAndVideoExporter {
             drainEncoder(endOfStream = true)
 
             if (hasAudio && muxerStarted && audioTrackIndex >= 0) {
-                val startUs = clipStartSeconds.coerceAtLeast(0) * 1_000_000L
+                val reqStartUs = clipStartSeconds.coerceAtLeast(0) * 1_000_000L
+                val startUs = if (reqStartUs < audioDurUs - 1_000_000L) reqStartUs else 0L
                 val endUs = startUs + durationSec * 1_000_000L
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                 val audioBuf = ByteBuffer.allocate(256 * 1024)
@@ -994,10 +1028,9 @@ object PosterBitmapAndVideoExporter {
             inputSurface = null
             runCatching { extractor.release() }
             audioExtractor = null
-            if (muxerStarted) {
-                runCatching { mux.stop() }
-                muxerStarted = false
-            }
+            check(muxerStarted && emittedVideoFrames > 0L) { "Encoder video tidak menghasilkan frame." }
+            mux.stop()
+            muxerStarted = false
             runCatching { mux.release() }
             muxer = null
 
@@ -1026,6 +1059,233 @@ object PosterBitmapAndVideoExporter {
             if (scaledBase != null && scaledBase !== posterBitmap) {
                 runCatching { scaledBase.recycle() }
             }
+            runCatching { tmpAudio.delete() }
+            runCatching { tmpMp4.delete() }
+        }
+    }
+
+    /**
+     * Exports a Live Motion 3D Depth Collage MP4 (24fps animated floating 3D cards + 4-point
+     * specular glint twinkle + AI foreground subject pop-out + optional trimmed song audio).
+     */
+    suspend fun exportAnimatedDepthLiveMp4(
+        context: Context,
+        scene: DepthPosterScene,
+        aspect: PosterAspect,
+        customPhoto: Bitmap?,
+        subjectCutout: Bitmap?,
+        artworksByTrackId: Map<String, Bitmap>,
+        audioTrack: Track?,
+        clipStartSeconds: Int,
+        clipDurationSeconds: Int,
+        includeMusic: Boolean,
+        ytClient: YTMusicClient,
+    ): Uri = withContext(Dispatchers.IO) {
+        val durationSec = clipDurationSeconds.coerceIn(4, 15)
+        val safeTrackId = (audioTrack?.id ?: "depth3d").replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32)
+        val tmpAudio = File(context.cacheDir, "aurora_live_clip_$safeTrackId.m4a")
+        val tmpMp4 = File(context.cacheDir, "aurora_live3d_${System.currentTimeMillis()}.mp4")
+
+        var encoder: MediaCodec? = null
+        var inputSurface: android.view.Surface? = null
+        var muxer: MediaMuxer? = null
+        var audioExtractor: MediaExtractor? = null
+        var muxerStarted = false
+
+        try {
+            var downloadedAudio = false
+            if (includeMusic && audioTrack != null) {
+                runCatching {
+                    val stream = ytClient.resolveMp4AudioStream(audioTrack.id)
+                    val req = Request.Builder().url(stream.streamUrl).header("User-Agent", stream.userAgent).build()
+                    ytClient.httpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            tmpAudio.outputStream().use { out -> resp.body?.byteStream()?.copyTo(out) }
+                            downloadedAudio = tmpAudio.exists() && tmpAudio.length() > 1024L
+                        }
+                    }
+                }
+            }
+
+            val width = 1080
+            val height = when (aspect) {
+                PosterAspect.SQUARE_1X1 -> 1080
+                PosterAspect.FEED_4X5 -> 1344
+                PosterAspect.STORY_9X16 -> 1920
+            }
+            val fps = 24
+            val totalFrames = durationSec * fps
+            val frameDurationUs = 1_000_000L / fps
+
+            val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, 5_500_000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+
+            val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            encoder = enc
+            enc.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val surface = enc.createInputSurface()
+            inputSurface = surface
+            enc.start()
+
+            val mux = MediaMuxer(tmpMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = mux
+            var videoTrackIndex = -1
+            var audioTrackIndex = -1
+
+            val extractor = MediaExtractor()
+            audioExtractor = extractor
+            var hasAudio = false
+            var audioDurUs = Long.MAX_VALUE
+            if (downloadedAudio) {
+                runCatching {
+                    extractor.setDataSource(tmpAudio.absolutePath)
+                    for (i in 0 until extractor.trackCount) {
+                        val fmt = extractor.getTrackFormat(i)
+                        val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                        if (mime.startsWith("audio/mp4a")) {
+                            val dur = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else Long.MAX_VALUE
+                            if (dur > 0L) {
+                                audioDurUs = dur
+                                extractor.selectTrack(i)
+                                audioTrackIndex = mux.addTrack(fmt)
+                                hasAudio = true
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            var emittedVideoFrames = 0L
+
+            fun drainEncoder(endOfStream: Boolean) {
+                if (endOfStream) enc.signalEndOfInputStream()
+                var eosTries = 0
+                while (true) {
+                    val outIdx = enc.dequeueOutputBuffer(bufferInfo, 10_000)
+                    when {
+                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!endOfStream) break
+                            if (++eosTries > 120) break
+                        }
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (!muxerStarted) {
+                                videoTrackIndex = mux.addTrack(enc.outputFormat)
+                                mux.start()
+                                muxerStarted = true
+                            }
+                        }
+                        outIdx >= 0 -> {
+                            val encodedData = enc.getOutputBuffer(outIdx)
+                            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (encodedData != null && bufferInfo.size > 0 && muxerStarted && !isConfig) {
+                                encodedData.position(bufferInfo.offset)
+                                encodedData.limit(bufferInfo.offset + bufferInfo.size)
+                                bufferInfo.presentationTimeUs = emittedVideoFrames * frameDurationUs
+                                emittedVideoFrames++
+                                mux.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
+                            }
+                            enc.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                        }
+                    }
+                }
+            }
+
+            // Render smooth 3-second cyclic floating motion at 24fps (72 frames per wave loop)
+            val loopFrames = 72
+            for (frame in 0 until totalFrames) {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                val phase = (frame % loopFrames).toFloat() / loopFrames.toFloat()
+                val frameBmp = DepthPosterRenderer.renderDepthCollageBitmap(
+                    scene = scene,
+                    aspect = aspect,
+                    customPhoto = customPhoto,
+                    subjectCutout = subjectCutout,
+                    artworksByTrackId = artworksByTrackId,
+                    targetWidth = width,
+                    targetHeight = height,
+                    animationPhase = phase,
+                )
+                val surfaceCanvas = surface.lockHardwareCanvas()
+                try {
+                    surfaceCanvas.drawColor(Color.BLACK)
+                    surfaceCanvas.drawBitmap(frameBmp, 0f, 0f, null)
+                } finally {
+                    surface.unlockCanvasAndPost(surfaceCanvas)
+                    frameBmp.recycle()
+                }
+                drainEncoder(endOfStream = false)
+            }
+            drainEncoder(endOfStream = true)
+
+            if (hasAudio && muxerStarted && audioTrackIndex >= 0) {
+                val reqStartUs = clipStartSeconds.coerceAtLeast(0) * 1_000_000L
+                val startUs = if (reqStartUs < audioDurUs - 1_000_000L) reqStartUs else 0L
+                val endUs = startUs + durationSec * 1_000_000L
+                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                val audioBuf = ByteBuffer.allocate(256 * 1024)
+                val audioInfo = MediaCodec.BufferInfo()
+                while (true) {
+                    val sampleSize = extractor.readSampleData(audioBuf, 0)
+                    if (sampleSize < 0) break
+                    val sampleTime = extractor.sampleTime
+                    if (sampleTime > endUs) break
+                    if (sampleTime >= startUs) {
+                        audioInfo.offset = 0
+                        audioInfo.size = sampleSize
+                        audioInfo.presentationTimeUs = (sampleTime - startUs).coerceAtLeast(0L)
+                        audioInfo.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                            MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        } else {
+                            0
+                        }
+                        mux.writeSampleData(audioTrackIndex, audioBuf, audioInfo)
+                    }
+                    extractor.advance()
+                }
+            }
+
+            runCatching { enc.stop() }
+            runCatching { enc.release() }
+            encoder = null
+            runCatching { surface.release() }
+            inputSurface = null
+            runCatching { extractor.release() }
+            audioExtractor = null
+            check(muxerStarted && emittedVideoFrames > 0L) { "Encoder Live Motion tidak menghasilkan frame." }
+            mux.stop()
+            muxerStarted = false
+            runCatching { mux.release() }
+            muxer = null
+
+            val safeName = "Aurora_Live3D_${(audioTrack?.title ?: "Collage").replace(Regex("[^a-zA-Z0-9_-]"), "_").take(22)}.mp4"
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, safeName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Aurora")
+                }
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Gagal menyimpan Live Motion MP4 ke Galeri.")
+            resolver.openOutputStream(uri)?.use { out ->
+                tmpMp4.inputStream().use { inp -> inp.copyTo(out) }
+            }
+            uri
+        } finally {
+            runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
+            runCatching { inputSurface?.release() }
+            runCatching { audioExtractor?.release() }
+            if (muxerStarted) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
             runCatching { tmpAudio.delete() }
             runCatching { tmpMp4.delete() }
         }

@@ -26,6 +26,7 @@ data class PersistedAuroraState(
     val offlineTracks: List<OfflineTrackRecord> = emptyList(),
     val history: List<PlayHistoryEntry> = emptyList(),
     val statsById: Map<String, TrackPlayStat> = emptyMap(),
+    val activeDayKeys: List<String> = emptyList(),
     val streakDays: Int = 1,
     val lastStreakDate: String = "",
     val totalSecondsListened: Double = 0.0,

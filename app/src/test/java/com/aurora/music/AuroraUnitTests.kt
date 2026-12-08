@@ -1,21 +1,28 @@
 package com.aurora.music
 
+import com.aurora.music.data.AuroraCloudSync
 import com.aurora.music.data.GuitarChordService
 import com.aurora.music.data.LrcParser
 import com.aurora.music.data.LyricsAndSpotifyService
 import com.aurora.music.data.MP4DurationNormalizer
+import com.aurora.music.data.PersistedAuroraState
 import com.aurora.music.data.YTMusicClient
 import com.aurora.music.model.AudioEffectTemplate
+import com.aurora.music.model.DepthLayoutPreset
+import com.aurora.music.model.DepthPosterScene
 import com.aurora.music.model.LiquidGlassConfig
+import com.aurora.music.model.LocalPlaylist
 import com.aurora.music.model.LyricLine
 import com.aurora.music.model.PosterAspect
 import com.aurora.music.model.PosterTemplate
 import com.aurora.music.model.Track
+import com.aurora.music.model.TrackPlayStat
 import com.aurora.music.model.formatDuration
 import com.aurora.music.player.SmartQueueCurator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -148,31 +155,103 @@ class AuroraUnitTests {
     }
 
     @Test
-    fun v110AudioTemplatesLyricsAutoSyncAndAuvalysPosters() {
-        // 12 Auralys Audio Effect Templates
+    fun v120AudioTemplatesStrictLyricsDepthPostersAndCloudSync() {
+        // 12 Auralys Audio Effect Templates preserved
         assertEquals(12, AudioEffectTemplate.entries.size)
         assertTrue(AudioEffectTemplate.SPATIAL_8D.spatial8D)
         assertTrue(AudioEffectTemplate.SLOWED_REVERB.reverbWet > 0.3f)
         assertTrue(AudioEffectTemplate.SLOWED_REVERB.playbackRate < 0.9f)
 
-        // 12 Poster Templates starting with Auvalys Card + even MP4 aspect dimensions
-        assertEquals(12, PosterTemplate.entries.size)
-        assertEquals(PosterTemplate.AUVALYS_CARD, PosterTemplate.entries.first())
+        // 13 Poster Templates (Flagship 3D Depth AI + all 12 legacy templates preserved!)
+        assertEquals(13, PosterTemplate.entries.size)
+        assertEquals(PosterTemplate.DEPTH_COLLAGE, PosterTemplate.entries.first())
         for (aspect in PosterAspect.entries) {
             assertEquals(0, aspect.width % 2)
             assertEquals(0, aspect.height % 2)
         }
 
-        // Remix / slowed title cleaning & plain lyrics proportional auto-sync
+        // 1–5 Songs 3D Depth Collage smart layouts across all 4 presets
+        val tracks5 = (1..6).map { i -> Track("t$i", "Song $i", "Artist $i", durationSeconds = 200.0) }
+        for (preset in DepthLayoutPreset.entries) {
+            val cards = DepthPosterScene.defaultCardsForTracks(tracks5, preset)
+            assertEquals(5, cards.size)
+            assertTrue(cards.all { it.x in 0.10f..0.90f && it.y in 0.10f..0.90f })
+        }
+
+        // Strict anti-hallucination lyrics policy: reject instrumentals, mismatched songs, and plain-only lyrics
         assertEquals("bye", LyricsAndSpotifyService.cleanTrackTitle("bye (instrumental slowed)"))
-        val plain = LrcParser.plainLines("Baris satu\nBaris dua\nBaris tiga\nBaris empat", 200.0)
-        assertEquals(4, plain.size)
-        assertNotNull(plain.first().timeSeconds)
-        assertTrue((plain.last().timeSeconds ?: 0.0) > (plain.first().timeSeconds ?: 999.0))
+        assertTrue(LyricsAndSpotifyService.isInstrumentalTrackTitle("bye (instrumental slowed)"))
+        assertNull(LrcParser.buildTrackLyrics(null, "Plain line 1\nPlain line 2\nPlain line 3\nPlain line 4", "LRCLIB"))
+        val sampleSynced = "[00:05.00]Line 1\n[00:12.00]Line 2\n[00:20.00]Line 3\n[00:28.00]Line 4"
+        assertNull(
+            LyricsAndSpotifyService.evaluateCandidate(
+                candidateTitle = "Completely Different Song",
+                candidateArtist = "Other Artist",
+                candidateDuration = 200.0,
+                candidateInstrumental = false,
+                syncedLyrics = sampleSynced,
+                rawTitle = "Blinding Lights",
+                rawArtist = "The Weeknd",
+                targetDuration = 200.0,
+            ),
+        )
+        assertNull(
+            LyricsAndSpotifyService.evaluateCandidate(
+                candidateTitle = "bye",
+                candidateArtist = "Ariana Grande",
+                candidateDuration = 164.0,
+                candidateInstrumental = false,
+                syncedLyrics = sampleSynced,
+                rawTitle = "bye (instrumental slowed)",
+                rawArtist = "Altare",
+                targetDuration = 205.0,
+            ),
+        )
+        assertNotNull(
+            LyricsAndSpotifyService.evaluateCandidate(
+                candidateTitle = "Blinding Lights",
+                candidateArtist = "The Weeknd",
+                candidateDuration = 200.0,
+                candidateInstrumental = false,
+                syncedLyrics = sampleSynced,
+                rawTitle = "Blinding Lights",
+                rawArtist = "The Weeknd",
+                targetDuration = 201.0,
+            ),
+        )
 
         // Slowed upload LRC timestamp scaling
         val raw = listOf(LyricLine(0, 10.0, "A"), LyricLine(1, 100.0, "B"))
         val scaled = LrcParser.scaleSyncedLines(raw, originalDuration = 180.0, targetDuration = 240.0)
         assertEquals(133.33, scaled[1].timeSeconds ?: 0.0, 0.25)
+
+        // Cross-device AuroraCloudSync encode/decode + deterministic 3-device merge
+        val localState = PersistedAuroraState(
+            activeDayKeys = listOf("2026-12-06", "2026-12-07"),
+            streakDays = 2,
+            totalSecondsListened = 600.0,
+            statsById = mapOf(
+                "t1" to TrackPlayStat(tracks5[0], playCount = 3, totalSeconds = 500.0, lastPlayedAt = 1000L),
+            ),
+            localPlaylists = listOf(LocalPlaylist("pl1", "Mix Lokal", listOf(tracks5[0]), createdAt = 1000L)),
+        )
+        val remoteState = PersistedAuroraState(
+            activeDayKeys = listOf("2026-12-07", "2026-12-08"),
+            streakDays = 2,
+            totalSecondsListened = 950.0,
+            statsById = mapOf(
+                "t1" to TrackPlayStat(tracks5[0], playCount = 7, totalSeconds = 950.0, lastPlayedAt = 2000L),
+            ),
+            localPlaylists = listOf(LocalPlaylist("pl2", "Mix Windows", listOf(tracks5[1]), createdAt = 2000L)),
+        )
+        val blob = AuroraCloudSync.encode(AuroraCloudSync.buildPayload(remoteState))
+        assertTrue(blob.startsWith(AuroraCloudSync.PREFIX))
+        val decoded = AuroraCloudSync.decode("Synced by Aurora $blob")
+        assertNotNull(decoded)
+        val merged = AuroraCloudSync.merge(localState, decoded!!, todayKey = "2026-12-08")
+        assertEquals(3, merged.streakDays)
+        assertEquals(950.0, merged.totalSecondsListened, 0.1)
+        assertEquals(7, merged.statsById["t1"]?.playCount)
+        assertEquals(2, merged.localPlaylists.size)
     }
 }

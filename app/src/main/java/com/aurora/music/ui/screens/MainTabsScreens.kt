@@ -171,8 +171,8 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text(greetingText(), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Aurora v1.1.0 • YouTube Music Ad-Free", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+                    Text(greetingText(), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
+                    Text("Aurora v1.2.0 • YouTube Music Ad-Free", color = AuroraColors.TextSecondary, fontSize = 12.sp)
                 }
                 IconButton(onClick = { vm.refreshHomeAndAccount() }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Segarkan", tint = AuroraColors.Cyan)
@@ -225,18 +225,14 @@ fun HomeScreen(
             }
         }
 
-        // Listening Streak Flame Card (matching user's screenshot #1!)
+        // Matte Listening Streak Card (synced across Windows, iOS & Android)
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0x33FF6B35), Color(0x14FFFFFF))
-                        )
-                    )
-                    .border(1.dp, Color(0x33FF8C42), RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(AuroraColors.Surface)
+                    .border(1.dp, AuroraColors.GlassBorder, RoundedCornerShape(18.dp))
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -245,10 +241,10 @@ fun HomeScreen(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x33FF7A00)),
+                        .background(Color(0x26F59E0B)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = Color(0xFFFF8C42), modifier = Modifier.size(26.dp))
+                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = AuroraColors.Amber, modifier = Modifier.size(25.dp))
                 }
                 Column {
                     Text(
@@ -256,6 +252,7 @@ fun HomeScreen(
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
+                        letterSpacing = (-0.2).sp,
                     )
                     Text(
                         text = "Berkobar • ${state.totalMinutesListened} menit didengarkan",
@@ -538,48 +535,69 @@ fun ProfileHubScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("Kamu", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-            Text("Aurora Android v1.1.0 • Rilis Terpadu", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+            Text("Kamu", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
+            Text("Aurora Android v1.2.0 • 1 Akun 3 Perangkat", color = AuroraColors.TextSecondary, fontSize = 12.sp)
         }
 
-        // YouTube Music Account card
+        // YouTube Music Account + Cross-Device Cloud Sync Card
         item {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0x14FFFFFF))
-                    .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(AuroraColors.Surface)
+                    .border(1.dp, AuroraColors.GlassBorder, RoundedCornerShape(20.dp))
                     .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (state.session.isSignedIn) state.session.displayName ?: "YouTube Music" else "Mode Tamu Aurora",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                    )
-                    Text(
-                        text = if (state.session.isSignedIn) "Riwayat & Smart Shuffle tersinkron" else "Masuk untuk sinkronisasi YT Music",
-                        color = AuroraColors.TextSecondary,
-                        fontSize = 12.sp,
-                    )
-                }
-                if (state.session.isSignedIn) {
-                    IconButton(onClick = { vm.signOutYouTubeMusic() }) {
-                        Icon(Icons.Rounded.Logout, contentDescription = "Keluar", tint = AuroraColors.Rose)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.session.isSignedIn) state.session.displayName ?: "YouTube Music" else "Mode Tamu Aurora",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                        )
+                        Text(
+                            text = if (state.session.isSignedIn) {
+                                when {
+                                    state.isSyncingCloudVault -> "Menyinkronkan Streak & Playlist lintas perangkat..."
+                                    state.lastCloudSyncAt != null -> "Tersinkron lintas Windows, iOS & Android"
+                                    else -> "Riwayat, Streak & Smart Shuffle tersinkron"
+                                }
+                            } else {
+                                "Masuk untuk sinkronisasi 3 perangkat"
+                            },
+                            color = if (state.lastCloudSyncAt != null && state.session.isSignedIn) AuroraColors.Mint else AuroraColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
                     }
-                } else {
-                    Button(
-                        onClick = onOpenLogin,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        shape = CircleShape,
-                    ) {
-                        Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Masuk", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    if (state.session.isSignedIn) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                enabled = !state.isSyncingCloudVault,
+                                onClick = { vm.syncCloudVaultNow() },
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Sinkronkan", tint = AuroraColors.Cyan)
+                            }
+                            IconButton(onClick = { vm.signOutYouTubeMusic() }) {
+                                Icon(Icons.Rounded.Logout, contentDescription = "Keluar", tint = AuroraColors.Rose)
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onOpenLogin,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Masuk", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -587,6 +605,9 @@ fun ProfileHubScreen(
 
         // Pro Studio Shortcuts
         item {
+            val posterSeedTrack = state.currentTrack
+                ?: state.history.firstOrNull()?.track
+                ?: state.homeShelves.flatMap { it.tracks }.firstOrNull()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioActionTile("Audio FX & EQ", Icons.Rounded.Equalizer, AuroraColors.Cyan, onOpenAudioFX, Modifier.weight(1f))
@@ -595,10 +616,10 @@ fun ProfileHubScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioActionTile("Dengar Bersama", Icons.Rounded.Radio, AuroraColors.Mint, onOpenListenTogether, Modifier.weight(1f))
                     StudioActionTile(
-                        "Poster Studio",
+                        "Poster 3D AI",
                         Icons.Rounded.AutoAwesome,
                         AuroraColors.Amber,
-                        { state.currentTrack?.let(onOpenPoster) },
+                        { posterSeedTrack?.let(onOpenPoster) },
                         Modifier.weight(1f),
                     )
                 }

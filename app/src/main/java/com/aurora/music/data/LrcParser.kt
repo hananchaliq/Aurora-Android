@@ -3,7 +3,6 @@ package com.aurora.music.data
 import com.aurora.music.model.LyricLine
 import com.aurora.music.model.TrackLyrics
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.pow
 
 object LrcParser {
@@ -35,8 +34,8 @@ object LrcParser {
     }
 
     /**
-     * Scales synced LRC timestamps proportionally when playing slowed / sped-up uploads
-     * whose duration differs substantially (>12%) from the original LRCLIB studio track.
+     * Scales synced LRC timestamps proportionally ONLY when playing confirmed slowed / sped-up
+     * uploads whose duration differs substantially (>12%) from the original LRCLIB studio track.
      */
     fun scaleSyncedLines(
         lines: List<LyricLine>,
@@ -53,53 +52,33 @@ object LrcParser {
     }
 
     /**
-     * Converts plain lyrics into proportionally timed interactive lines across 4%..92%
-     * of track duration so live karaoke highlighting and click-to-seek always work.
+     * Strict Aurora v1.2.0 policy: NEVER fabricate fake linear timestamps for unsynced plain lyrics.
+     * Returns verified synced LRC only (>= 4 timed lines), or null cleanly.
      */
-    fun plainLines(rawText: String, trackDuration: Double = 0.0): List<LyricLine> {
-        val cleaned = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (cleaned.isEmpty()) return emptyList()
-        val effectiveDuration = if (trackDuration > 15.0) trackDuration else max(160.0, cleaned.size * 3.8)
-        val startOffset = (effectiveDuration * 0.04).coerceIn(2.0, 12.0)
-        val usableSpan = (effectiveDuration * 0.88 - startOffset).coerceAtLeast(cleaned.size * 1.5)
-        val step = usableSpan / cleaned.size.coerceAtLeast(1)
-        return cleaned.mapIndexed { idx, text ->
-            LyricLine(
-                id = idx,
-                timeSeconds = startOffset + idx * step,
-                text = text,
-            )
-        }
-    }
-
     fun buildTrackLyrics(
         syncedLrc: String?,
         plainLyrics: String?,
         source: String,
         targetDuration: Double = 0.0,
         lrcDuration: Double = 0.0,
+        allowSpeedScale: Boolean = false,
     ): TrackLyrics? {
-        if (!syncedLrc.isNullOrBlank()) {
-            val parsed = parseLRC(syncedLrc)
-            if (parsed.isNotEmpty()) {
-                val adjusted = scaleSyncedLines(parsed, lrcDuration, targetDuration)
-                return TrackLyrics(lines = adjusted, isSynced = true, source = source)
-            }
+        if (syncedLrc.isNullOrBlank()) return null
+        val parsed = parseLRC(syncedLrc)
+        if (parsed.size < 4) return null
+        val adjusted = if (allowSpeedScale) {
+            scaleSyncedLines(parsed, lrcDuration, targetDuration)
+        } else {
+            parsed
         }
-        if (!plainLyrics.isNullOrBlank()) {
-            val lines = plainLines(plainLyrics, targetDuration)
-            if (lines.isNotEmpty()) {
-                return TrackLyrics(lines = lines, isSynced = true, source = "$source (Auto-Sync)")
-            }
-        }
-        return null
+        return TrackLyrics(lines = adjusted, isSynced = true, source = source)
     }
 
     fun findActiveIndex(lines: List<LyricLine>, currentSeconds: Double): Int {
         var active = -1
         for (i in lines.indices) {
             val t = lines[i].timeSeconds
-            if (t != null && t <= currentSeconds + 0.18) {
+            if (t != null && t <= currentSeconds + 0.12) {
                 active = i
             }
         }

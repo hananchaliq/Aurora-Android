@@ -227,22 +227,18 @@ fun FloatingLiquidMiniPlayer(
                 )
             }
         }
-        // Hairline progress indicator
+        // Clean matte pure-white hairline progress indicator
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(2.5.dp)
-                .background(Color.White.copy(alpha = 0.1f)),
+                .background(Color.White.copy(alpha = 0.14f)),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(progress.coerceIn(0f, 1f))
                     .fillMaxHeight()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(AuroraColors.CyanAccent, AuroraColors.MintAccent),
-                        ),
-                    ),
+                    .background(Color.White),
             )
         }
     }

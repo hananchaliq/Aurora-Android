@@ -13,7 +13,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -182,25 +181,14 @@ private fun AuroraLivingScrubber(
     val displayTime = displayRatio * safeDur
 
     val barHeight by animateDpAsState(
-        targetValue = if (isDragging) 8.dp else 4.5.dp,
+        targetValue = if (isDragging) 7.dp else 4.dp,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "scrubberHeight",
     )
     val thumbRadius by animateDpAsState(
-        targetValue = if (isDragging) 8.5.dp else 5.dp,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (isDragging) 7.5.dp else 4.5.dp,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
         label = "thumbRadius",
-    )
-
-    val shimmerTransition = rememberInfiniteTransition(label = "scrubberShimmer")
-    val shimmerPhase by shimmerTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = LinearEasing),
-            repeatMode = AnimRepeatMode.Restart,
-        ),
-        label = "shimmerPhase",
     )
 
     val density = LocalDensity.current
@@ -244,11 +232,11 @@ private fun AuroraLivingScrubber(
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
-            // Floating timestamp bubble while dragging
+            // Crisp matte timestamp bubble while scrubbing
             androidx.compose.animation.AnimatedVisibility(
                 visible = isDragging,
-                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                enter = fadeIn() + scaleIn(initialScale = 0.88f),
+                exit = fadeOut() + scaleOut(targetScale = 0.88f),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset {
@@ -263,15 +251,15 @@ private fun AuroraLivingScrubber(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0xEE18191E))
-                        .border(1.dp, AuroraColors.Cyan.copy(alpha = 0.55f), CircleShape)
+                        .background(Color(0xF015161C))
+                        .border(1.dp, Color(0x30FFFFFF), CircleShape)
                         .padding(horizontal = 9.dp, vertical = 3.dp),
                 ) {
                     Text(
                         text = formatDuration(displayTime),
                         color = Color.White,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
@@ -282,48 +270,26 @@ private fun AuroraLivingScrubber(
                 val corner = CornerRadius(h / 2f, h / 2f)
                 val fillW = (size.width * displayRatio).coerceIn(0f, size.width)
 
-                // Unplayed track
+                // Matte unplayed track (Apple Music / Spotify style — zero neon glow)
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.19f),
+                    color = Color.White.copy(alpha = 0.20f),
                     topLeft = Offset(0f, cy - h / 2f),
                     size = Size(size.width, h),
                     cornerRadius = corner,
                 )
 
-                // Played track gradient (living cyan -> mint shimmer while playing)
+                // Clean matte pure-white progress fill
                 if (fillW > 1f) {
-                    val brush = if (isPlaying || isDragging) {
-                        val sx = (shimmerPhase * fillW).coerceIn(-80f, size.width + 80f)
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                AuroraColors.Cyan,
-                                AuroraColors.Mint,
-                                Color.White,
-                                AuroraColors.Cyan,
-                            ),
-                            startX = sx - 90f,
-                            endX = sx + 90f,
-                        )
-                    } else {
-                        Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.9f), AuroraColors.Cyan))
-                    }
                     drawRoundRect(
-                        brush = brush,
+                        color = Color.White,
                         topLeft = Offset(0f, cy - h / 2f),
                         size = Size(fillW, h),
                         cornerRadius = corner,
                     )
                 }
 
-                // Glowing interactive thumb
+                // Crisp matte white thumb dot (zero halo)
                 val tr = thumbRadius.toPx()
-                if (isDragging) {
-                    drawCircle(
-                        color = AuroraColors.Cyan.copy(alpha = 0.34f),
-                        radius = tr * 1.9f,
-                        center = Offset(fillW.coerceIn(tr, size.width - tr), cy),
-                    )
-                }
                 drawCircle(
                     color = Color.White,
                     radius = tr,
@@ -335,7 +301,7 @@ private fun AuroraLivingScrubber(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
                 formatDuration(displayTime),
-                color = if (isDragging) AuroraColors.Cyan else AuroraColors.TextSecondary,
+                color = if (isDragging) Color.White else AuroraColors.TextSecondary,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
             )
@@ -374,9 +340,9 @@ private fun KaraokeWordHighlightedText(
             val wordEnd = (i + 1).toFloat() / words.size.coerceAtLeast(1)
             val lit = ((lineProgress - wordStart) / (wordEnd - wordStart).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
             val wordColor = when {
-                lit >= 0.85f -> Color.White
-                lit > 0.15f -> Color(0xFF9DF2FF)
-                else -> Color.White.copy(alpha = 0.48f)
+                lit >= 0.72f -> Color.White
+                lit > 0.15f -> Color.White.copy(alpha = 0.86f)
+                else -> Color.White.copy(alpha = 0.44f)
             }
             withStyle(SpanStyle(color = wordColor, fontWeight = FontWeight.ExtraBold)) {
                 append(word)
@@ -671,86 +637,154 @@ fun FullPlayerScreen(
                             LrcParser.findActiveIndex(lines, state.currentTimeSeconds)
                         }
                         val listState = rememberLazyListState()
+                        val lyricsScope = rememberCoroutineScope()
+                        var viewportHeightPx by remember { mutableIntStateOf(0) }
+                        var userPausedAutoScroll by remember(track.id) { mutableStateOf(false) }
+                        var isProgrammaticScroll by remember { mutableStateOf(false) }
 
-                        LaunchedEffect(activeIdx, mode) {
-                            if (mode == 1 && activeIdx >= 0 && activeIdx < lines.size) {
-                                val target = (activeIdx - 2).coerceAtLeast(0)
-                                listState.animateScrollToItem(target)
+                        LaunchedEffect(listState.isScrollInProgress) {
+                            if (listState.isScrollInProgress && !isProgrammaticScroll) {
+                                userPausedAutoScroll = true
+                            }
+                        }
+
+                        LaunchedEffect(userPausedAutoScroll) {
+                            if (userPausedAutoScroll) {
+                                delay(3_500L)
+                                userPausedAutoScroll = false
+                            }
+                        }
+
+                        LaunchedEffect(activeIdx, mode, track.id, lines.size, userPausedAutoScroll) {
+                            if (mode == 1 && !userPausedAutoScroll && activeIdx in lines.indices) {
+                                val centerOffset = -(viewportHeightPx * 0.34f).roundToInt()
+                                isProgrammaticScroll = true
+                                try {
+                                    listState.animateScrollToItem(activeIdx, centerOffset)
+                                } finally {
+                                    isProgrammaticScroll = false
+                                }
                             }
                         }
 
                         if (state.isLoadingLyrics) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = AuroraColors.Cyan)
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
                             }
                         } else if (lines.isEmpty()) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "Lirik belum ditemukan untuk lagu ini.",
+                                    text = "Lirik tersinkronisasi tidak tersedia untuk lagu ini.",
                                     color = Color.White.copy(alpha = 0.65f),
                                     fontSize = 14.sp,
                                     textAlign = TextAlign.Center,
                                 )
                             }
                         } else {
-                            LazyColumn(
-                                state = listState,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                contentPadding = PaddingValues(vertical = 28.dp),
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .onSizeChanged { viewportHeightPx = it.height },
                             ) {
-                                itemsIndexed(lines, key = { idx, item -> "${item.id}_$idx" }) { idx, line ->
-                                    val isActive = idx == activeIdx
-                                    val isPast = activeIdx >= 0 && idx < activeIdx
-                                    val lineStart = line.timeSeconds ?: 0.0
-                                    val lineEnd = lines.getOrNull(idx + 1)?.timeSeconds ?: (lineStart + 4.2)
-                                    val lineSpan = (lineEnd - lineStart).coerceAtLeast(0.8)
-                                    val lineProgress = ((state.currentTimeSeconds - lineStart) / lineSpan).toFloat().coerceIn(0f, 1f)
+                                LazyColumn(
+                                    state = listState,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(top = 24.dp, bottom = 120.dp),
+                                ) {
+                                    itemsIndexed(lines, key = { idx, item -> "${track.id}_${item.id}_$idx" }) { idx, line ->
+                                        val isActive = idx == activeIdx
+                                        val isPast = activeIdx >= 0 && idx < activeIdx
+                                        val lineStart = line.timeSeconds ?: 0.0
+                                        val lineEnd = lines.getOrNull(idx + 1)?.timeSeconds ?: (lineStart + 4.2)
+                                        val lineSpan = (lineEnd - lineStart).coerceAtLeast(0.8)
+                                        val lineProgress = ((state.currentTimeSeconds - lineStart) / lineSpan).toFloat().coerceIn(0f, 1f)
 
-                                    val lineScale by animateFloatAsState(
-                                        targetValue = if (isActive) 1.03f else 0.96f,
-                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-                                        label = "lyricScale",
-                                    )
-                                    val lineAlpha by animateFloatAsState(
-                                        targetValue = if (isActive) 1f else if (abs(idx - activeIdx) <= 1) 0.56f else 0.34f,
-                                        animationSpec = tween(260),
-                                        label = "lyricAlpha",
-                                    )
-
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .graphicsLayer {
-                                                scaleX = lineScale
-                                                scaleY = lineScale
-                                                alpha = lineAlpha
-                                            }
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(if (isActive) Color(0x22FFFFFF) else Color.Transparent)
-                                            .clickable {
-                                                val jumpTo = line.timeSeconds
-                                                    ?: ((idx.toDouble() / lines.size.coerceAtLeast(1)) * safeDur)
-                                                vm.seekAndPlay(jumpTo)
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    ) {
-                                        KaraokeWordHighlightedText(
-                                            text = line.text,
-                                            isActive = isActive,
-                                            isPast = isPast,
-                                            lineProgress = lineProgress,
-                                            fontSizeSp = if (isActive) 22f else 17f,
+                                        val lineScale by animateFloatAsState(
+                                            targetValue = if (isActive) 1.02f else 0.97f,
+                                            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                                            label = "lyricScale",
                                         )
-                                        val tr = state.translatedLines?.getOrNull(idx)
-                                        if (state.translateLang != LyricsTranslateLang.OFF && !tr.isNullOrBlank()) {
-                                            Spacer(Modifier.height(3.dp))
-                                            Text(
-                                                text = tr,
-                                                color = if (isActive) AuroraColors.Cyan else AuroraColors.Cyan.copy(alpha = 0.55f),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
+                                        val lineAlpha by animateFloatAsState(
+                                            targetValue = if (isActive) 1f else if (abs(idx - activeIdx) <= 1) 0.56f else 0.34f,
+                                            animationSpec = tween(240),
+                                            label = "lyricAlpha",
+                                        )
+
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    scaleX = lineScale
+                                                    scaleY = lineScale
+                                                    alpha = lineAlpha
+                                                }
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(if (isActive) Color(0x1CFFFFFF) else Color.Transparent)
+                                                .clickable {
+                                                    line.timeSeconds?.let { jumpTo ->
+                                                        userPausedAutoScroll = false
+                                                        vm.seekAndPlay(jumpTo)
+                                                    }
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        ) {
+                                            KaraokeWordHighlightedText(
+                                                text = line.text,
+                                                isActive = isActive,
+                                                isPast = isPast,
+                                                lineProgress = lineProgress,
+                                                fontSizeSp = if (isActive) 22f else 17f,
                                             )
+                                            val tr = state.translatedLines?.getOrNull(idx)
+                                            if (state.translateLang != LyricsTranslateLang.OFF && !tr.isNullOrBlank()) {
+                                                Spacer(Modifier.height(3.dp))
+                                                Text(
+                                                    text = tr,
+                                                    color = if (isActive) AuroraColors.Cyan else AuroraColors.Cyan.copy(alpha = 0.55f),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
                                         }
+                                    }
+                                }
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = userPausedAutoScroll && activeIdx in lines.indices,
+                                    enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                                    exit = fadeOut() + scaleOut(targetScale = 0.9f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xEE15161C))
+                                            .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                                            .clickable {
+                                                userPausedAutoScroll = false
+                                                if (activeIdx in lines.indices) {
+                                                    lyricsScope.launch {
+                                                        val centerOffset = -(viewportHeightPx * 0.34f).roundToInt()
+                                                        isProgrammaticScroll = true
+                                                        try {
+                                                            listState.animateScrollToItem(activeIdx, centerOffset)
+                                                        } finally {
+                                                            isProgrammaticScroll = false
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = "Ikuti lirik",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
                                     }
                                 }
                             }
@@ -1033,7 +1067,19 @@ fun PosterStudioScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var template by remember { mutableStateOf(PosterTemplate.AUVALYS_CARD) }
+    var template by remember { mutableStateOf(PosterTemplate.DEPTH_COLLAGE) }
+
+    if (template == PosterTemplate.DEPTH_COLLAGE) {
+        DepthPosterStudioContent(
+            initialTrack = track,
+            vm = vm,
+            selectedTemplate = template,
+            onSelectTemplate = { template = it },
+            onClose = onClose,
+        )
+        return
+    }
+
     var aspect by remember { mutableStateOf(PosterAspect.STORY_9X16) }
     var cardTheme by remember { mutableStateOf(PosterCardTheme.AUTO) }
     var quote by remember { mutableStateOf("") }
@@ -1117,7 +1163,7 @@ fun PosterStudioScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     Text("Auvalys & Aurora Poster Studio", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                    Text("12 Template • Kustom Penuh • Watermark Ikon Transparan", color = AuroraColors.TextSecondary, fontSize = 11.5.sp)
+                    Text("Depth 3D AI + 12 Template • Kustom Penuh • Watermark Transparan", color = AuroraColors.TextSecondary, fontSize = 11.5.sp)
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Tutup", tint = Color.White) }
             }
@@ -1141,7 +1187,7 @@ fun PosterStudioScreen(
         }
 
         item {
-            Text("Pilih Template (12 Gaya)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Pilih Template (13 Gaya)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Spacer(Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(PosterTemplate.entries) { tpl ->

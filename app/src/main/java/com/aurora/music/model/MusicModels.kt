@@ -242,6 +242,7 @@ enum class PosterCardTheme(
 }
 
 enum class PosterTemplate(val label: String, val badge: String) {
+    DEPTH_COLLAGE("3D Depth AI", "Viral 1–5"),
     AUVALYS_CARD("Auvalys Card", "Viral TT"),
     AURORA_FLOAT("Aurora 3D", "3D Wave"),
     FOTOLIVE("Fotolive", "Depth"),
@@ -254,6 +255,144 @@ enum class PosterTemplate(val label: String, val badge: String) {
     RECEIPT("Struk", "Receiptify"),
     LOCKSCREEN("Lockscreen 26", "iOS 26"),
     NEON("Neon Aura", "Glow"),
+}
+
+enum class DepthLayoutPreset(val label: String) {
+    VIRAL_3D("Viral 3D"),
+    DIAGONAL("Diagonal"),
+    CROWN_ARC("Crown Arc"),
+    DUAL_SIDE("Dual Side"),
+}
+
+data class DepthPosterCardItem(
+    val id: String,
+    val track: Track,
+    val x: Float,          // normalized 0.14..0.86
+    val y: Float,          // normalized 0.14..0.86
+    val scale: Float = 1.0f,
+    val rotateZ: Float = 0f,
+    val tiltX: Float = 10f,
+    val tiltY: Float = -14f,
+    val progress: Float = 0.44f,
+    val liked: Boolean = true,
+)
+
+data class DepthEmojiSticker(
+    val id: String,
+    val emoji: String,
+    val x: Float,
+    val y: Float,
+    val scale: Float = 1.0f,
+    val rotation: Float = 0f,
+    val inFrontOfSubject: Boolean = true,
+)
+
+data class DepthPosterScene(
+    val layoutPreset: DepthLayoutPreset = DepthLayoutPreset.VIRAL_3D,
+    val cards: List<DepthPosterCardItem> = emptyList(),
+    val stickers: List<DepthEmojiSticker> = emptyList(),
+    val liquidIntensity: Float = 0.85f,
+    val glintStrength: Float = 0.90f,
+    val subjectShadow: Float = 0.78f,
+    val depthCutoutEnabled: Boolean = true,
+    val showWatermark: Boolean = true,
+) {
+    companion object {
+        fun defaultCardsForTracks(
+            tracks: List<Track>,
+            preset: DepthLayoutPreset = DepthLayoutPreset.VIRAL_3D,
+        ): List<DepthPosterCardItem> {
+            val limited = tracks.take(5)
+            val n = limited.size
+            if (n == 0) return emptyList()
+
+            data class Slot(val x: Float, val y: Float, val scale: Float, val rz: Float, val tx: Float, val ty: Float)
+
+            val slots: List<Slot> = when (preset) {
+                DepthLayoutPreset.VIRAL_3D -> when (n) {
+                    1 -> listOf(Slot(0.50f, 0.34f, 1.18f, -4f, 10f, 14f))
+                    2 -> listOf(
+                        Slot(0.27f, 0.32f, 1.04f, -6f, 10f, 18f),
+                        Slot(0.73f, 0.64f, 1.04f, 6f, 10f, -18f),
+                    )
+                    3 -> listOf(
+                        Slot(0.25f, 0.28f, 0.96f, -5f, 10f, 18f),
+                        Slot(0.75f, 0.25f, 0.96f, 5f, 10f, -18f),
+                        Slot(0.50f, 0.70f, 0.98f, -2f, 12f, 10f),
+                    )
+                    4 -> listOf(
+                        Slot(0.25f, 0.30f, 0.92f, -4f, 10f, 18f),
+                        Slot(0.76f, 0.27f, 0.92f, 5f, 10f, -18f),
+                        Slot(0.24f, 0.66f, 0.92f, 4f, -10f, 16f),
+                        Slot(0.77f, 0.64f, 0.92f, -4f, -10f, -16f),
+                    )
+                    else -> listOf(
+                        Slot(0.23f, 0.25f, 0.84f, -5f, 10f, 18f),
+                        Slot(0.77f, 0.23f, 0.84f, 5f, 10f, -18f),
+                        Slot(0.50f, 0.19f, 0.80f, 0f, 12f, 0f),
+                        Slot(0.24f, 0.66f, 0.84f, 4f, -10f, 16f),
+                        Slot(0.76f, 0.65f, 0.84f, -4f, -10f, -16f),
+                    )
+                }
+
+                DepthLayoutPreset.DIAGONAL -> limited.indices.map { i ->
+                    val frac = if (n == 1) 0.5f else i.toFloat() / (n - 1).toFloat()
+                    Slot(
+                        x = 0.24f + frac * 0.52f,
+                        y = 0.23f + frac * 0.50f,
+                        scale = (1.08f - n * 0.05f).coerceIn(0.80f, 1.08f),
+                        rz = -7f + frac * 14f,
+                        tx = 9f,
+                        ty = 16f - frac * 32f,
+                    )
+                }
+
+                DepthLayoutPreset.CROWN_ARC -> limited.indices.map { i ->
+                    val frac = if (n == 1) 0.5f else i.toFloat() / (n - 1).toFloat()
+                    val centered = (frac - 0.5f) * 2f // -1..1
+                    Slot(
+                        x = 0.50f + centered * 0.30f,
+                        y = 0.22f + centered * centered * 0.24f,
+                        scale = (1.02f - n * 0.04f).coerceIn(0.78f, 1.02f),
+                        rz = centered * 11f,
+                        tx = 11f,
+                        ty = -centered * 20f,
+                    )
+                }
+
+                DepthLayoutPreset.DUAL_SIDE -> limited.indices.map { i ->
+                    val isLeft = i % 2 == 0
+                    val row = i / 2
+                    val rows = (n + 1) / 2
+                    val yFrac = if (rows <= 1) 0.45f else 0.24f + (row.toFloat() / (rows - 1).toFloat()) * 0.46f
+                    Slot(
+                        x = if (isLeft) 0.24f else 0.76f,
+                        y = yFrac,
+                        scale = (1.02f - n * 0.04f).coerceIn(0.80f, 1.02f),
+                        rz = if (isLeft) -4f else 4f,
+                        tx = 9f,
+                        ty = if (isLeft) 18f else -18f,
+                    )
+                }
+            }
+
+            return limited.mapIndexed { idx, track ->
+                val s = slots[idx]
+                DepthPosterCardItem(
+                    id = "${track.id}_$idx",
+                    track = track,
+                    x = s.x,
+                    y = s.y,
+                    scale = s.scale,
+                    rotateZ = s.rz,
+                    tiltX = s.tx,
+                    tiltY = s.ty,
+                    progress = (0.28f + idx * 0.14f).coerceIn(0.18f, 0.82f),
+                    liked = idx % 2 == 0,
+                )
+            }
+        }
+    }
 }
 
 @Serializable

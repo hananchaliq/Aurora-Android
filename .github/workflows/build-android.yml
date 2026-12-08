@@ -1,4 +1,4 @@
-name: Build Aurora-Android v1.1.0 APK
+name: Build Aurora-Android v1.2.0 APK
 
 on:
   push:
@@ -32,11 +32,11 @@ jobs:
       - name: Copy Versioned APK
         run: |
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/Aurora-Android-v1.1.0.apk
-          ls -lh artifacts/Aurora-Android-v1.1.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/Aurora-Android-v1.2.0.apk
+          ls -lh artifacts/Aurora-Android-v1.2.0.apk
 
-      - name: Upload Aurora-Android v1.1.0 APK
+      - name: Upload Aurora-Android v1.2.0 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Android-v1.1.0
-          path: artifacts/Aurora-Android-v1.1.0.apk
+          name: Aurora-Android-v1.2.0
+          path: artifacts/Aurora-Android-v1.2.0.apk

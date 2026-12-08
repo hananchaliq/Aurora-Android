@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
@@ -32,6 +33,17 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
         )
         private val featRegex = Regex("(?i)\\b(feat\\.?|ft\\.?)\\s+.*$")
         private val extraSpacesRegex = Regex("\\s{2,}")
+        private val instrumentalRegex = Regex(
+            "(?i)\\b(instrumental|karaoke|no\\s*vocals|minus\\s*one|type\\s*beat|backing\\s*track|off\\s*vocal|inst\\.)\\b",
+        )
+        private val speedModRegex = Regex(
+            "(?i)\\b(slowed|super\\s*slowed|ultra\\s*slowed|sped\\s*up|speed\\s*up|nightcore)\\b",
+        )
+        private val nonWordRegex = Regex("[^\\p{L}\\p{N}\\s]+")
+
+        fun isInstrumentalTrackTitle(raw: String): Boolean = instrumentalRegex.containsMatchIn(raw)
+
+        fun isSpeedModifiedTrackTitle(raw: String): Boolean = speedModRegex.containsMatchIn(raw)
 
         fun cleanTrackTitle(raw: String): String {
             var s = raw.replace(parensRegex, " ")
@@ -46,22 +58,136 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
             val first = raw.split(",", "&", " x ", " X ", " feat.", " ft.", "•").firstOrNull()?.trim().orEmpty()
             return first.replace(Regex("(?i)\\s*-\\s*topic$"), "").trim().ifBlank { raw.trim() }
         }
+
+        private fun normalizeTokens(raw: String): Set<String> {
+            return raw.lowercase()
+                .replace(nonWordRegex, " ")
+                .split(" ")
+                .map { it.trim() }
+                .filter { it.length >= 2 }
+                .toSet()
+        }
+
+        fun computeTextSimilarity(a: String, b: String): Double {
+            val cleanA = a.lowercase().replace(nonWordRegex, " ").replace(extraSpacesRegex, " ").trim()
+            val cleanB = b.lowercase().replace(nonWordRegex, " ").replace(extraSpacesRegex, " ").trim()
+            if (cleanA.isEmpty() || cleanB.isEmpty()) return 0.0
+            if (cleanA == cleanB) return 1.0
+            if (cleanA.length >= 4 && cleanB.length >= 4 && (cleanA.contains(cleanB) || cleanB.contains(cleanA))) {
+                val shorter = minOf(cleanA.length, cleanB.length).toDouble()
+                val longer = maxOf(cleanA.length, cleanB.length).toDouble()
+                return (0.72 + 0.25 * (shorter / longer)).coerceAtMost(0.98)
+            }
+            val tokA = normalizeTokens(cleanA)
+            val tokB = normalizeTokens(cleanB)
+            if (tokA.isEmpty() || tokB.isEmpty()) return 0.0
+            val inter = tokA.intersect(tokB).size.toDouble()
+            val union = tokA.union(tokB).size.toDouble()
+            return inter / union.coerceAtLeast(1.0)
+        }
+
+        /**
+         * Strict candidate verification (identical rules across Windows, iOS & Android):
+         * rejects instrumental tracks, mismatched songs, bad durations, and unsynced/too-short LRC.
+         * Returns a positive quality score if verified, or null to reject cleanly.
+         */
+        fun evaluateCandidate(
+            candidateTitle: String,
+            candidateArtist: String,
+            candidateDuration: Double,
+            candidateInstrumental: Boolean,
+            syncedLyrics: String?,
+            rawTitle: String,
+            rawArtist: String,
+            targetDuration: Double,
+        ): Double? {
+            if (candidateInstrumental) return null
+            if (isInstrumentalTrackTitle(rawTitle)) return null
+            if (syncedLyrics.isNullOrBlank()) return null
+
+            val parsed = LrcParser.parseLRC(syncedLyrics)
+            if (parsed.size < 4) return null
+
+            val cleanTargetTitle = cleanTrackTitle(rawTitle)
+            val cleanTargetArtist = cleanArtistName(rawArtist)
+            val cleanCandTitle = cleanTrackTitle(candidateTitle)
+            val cleanCandArtist = cleanArtistName(candidateArtist)
+            val speedModified = isSpeedModifiedTrackTitle(rawTitle)
+
+            val titleSim = maxOf(
+                computeTextSimilarity(cleanTargetTitle, cleanCandTitle),
+                computeTextSimilarity(rawTitle, candidateTitle),
+            )
+            val minTitleSim = if (speedModified) 0.72 else 0.62
+            if (titleSim < minTitleSim) return null
+
+            val artistSim = computeTextSimilarity(cleanTargetArtist, cleanCandArtist)
+            val artistMentionedInRaw = cleanCandArtist.length >= 3 &&
+                (rawTitle.contains(cleanCandArtist, ignoreCase = true) ||
+                    rawArtist.contains(cleanCandArtist, ignoreCase = true))
+            val targetMentionedInCand = cleanTargetArtist.length >= 3 &&
+                candidateArtist.contains(cleanTargetArtist, ignoreCase = true)
+
+            val artistMatches = artistSim >= 0.50 || artistMentionedInRaw || targetMentionedInCand
+            if (!artistMatches) {
+                // Allow remixer uploaders ONLY when title is an exact high-confidence match AND speed-modified
+                if (!(speedModified && titleSim >= 0.90)) return null
+            }
+
+            if (targetDuration > 20.0 && candidateDuration > 20.0) {
+                val diff = abs(candidateDuration - targetDuration)
+                if (speedModified) {
+                    val ratio = targetDuration / candidateDuration
+                    if (ratio < 0.62 || ratio > 1.55) return null
+                } else {
+                    if (diff > 14.0) return null
+                }
+            }
+
+            val durPenalty = if (targetDuration > 20.0 && candidateDuration > 20.0) {
+                abs(candidateDuration - targetDuration) / 60.0
+            } else {
+                0.0
+            }
+            return titleSim * 2.0 + (if (artistMatches) 1.0 else 0.0) + artistSim - durPenalty
+        }
     }
 
-    private fun pickBestLrcCandidate(items: List<JsonObject>, targetDuration: Double): Pair<JsonObject?, JsonObject?> {
-        val syncedList = items.filter { !it["syncedLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
-        val plainList = items.filter { !it["plainLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
-        val bestSynced = syncedList.minByOrNull { obj ->
-            val d = obj["duration"]?.jsonPrimitive?.doubleOrNull ?: targetDuration
-            if (targetDuration > 0.0) abs(d - targetDuration) else 0.0
+    private fun pickVerifiedSyncedCandidate(
+        items: List<JsonObject>,
+        rawTitle: String,
+        rawArtist: String,
+        targetDuration: Double,
+    ): JsonObject? {
+        var bestObj: JsonObject? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (obj in items) {
+            val candTitle = obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val candArtist = obj["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val candDur = obj["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+            val candInst = obj["instrumental"]?.jsonPrimitive?.booleanOrNull == true
+            val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
+            val score = evaluateCandidate(
+                candidateTitle = candTitle,
+                candidateArtist = candArtist,
+                candidateDuration = candDur,
+                candidateInstrumental = candInst,
+                syncedLyrics = synced,
+                rawTitle = rawTitle,
+                rawArtist = rawArtist,
+                targetDuration = targetDuration,
+            ) ?: continue
+            if (score > bestScore) {
+                bestScore = score
+                bestObj = obj
+            }
         }
-        val bestPlain = plainList.firstOrNull()
-        return bestSynced to bestPlain
+        return bestObj
     }
 
     private fun queryLrclibSearch(query: String): List<JsonObject> {
         val url = "https://lrclib.net/api/search?q=${URLEncoder.encode(query, "UTF-8")}"
-        val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.1.0").build()
+        val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.2.0").build()
         return runCatching {
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
@@ -74,79 +200,81 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
 
     suspend fun fetchLyrics(title: String, artist: String, durationSeconds: Double): TrackLyrics? =
         withContext(Dispatchers.IO) {
+            if (isInstrumentalTrackTitle(title)) return@withContext null
             runCatching {
                 val cleanTitle = cleanTrackTitle(title)
                 val cleanArtist = cleanArtistName(artist)
-                var plainFallback: Pair<String, Double>? = null
+                val allowSpeedScale = isSpeedModifiedTrackTitle(title)
 
-                // 1) Try exact LRCLIB /api/get — immediately return ONLY if syncedLyrics exists
+                // 1) Try exact LRCLIB /api/get — verify strictly before accepting
                 val qTitle = URLEncoder.encode(cleanTitle, "UTF-8")
                 val qArtist = URLEncoder.encode(cleanArtist, "UTF-8")
                 val dur = durationSeconds.toInt().coerceAtLeast(1)
                 val url = "https://lrclib.net/api/get?track_name=$qTitle&artist_name=$qArtist&duration=$dur"
-                val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.1.0").build()
+                val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.2.0").build()
                 runCatching {
                     httpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                            val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
-                            val plain = obj["plainLyrics"]?.jsonPrimitive?.contentOrNull
+                            val candTitle = obj["trackName"]?.jsonPrimitive?.contentOrNull ?: cleanTitle
+                            val candArtist = obj["artistName"]?.jsonPrimitive?.contentOrNull ?: cleanArtist
                             val lrcDur = obj["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0
-                            if (!synced.isNullOrBlank()) {
-                                LrcParser.buildTrackLyrics(synced, null, "LRCLIB Synced", durationSeconds, lrcDur)
-                                    ?.let { return@withContext it }
-                            }
-                            if (!plain.isNullOrBlank()) {
-                                plainFallback = plain to lrcDur
+                            val candInst = obj["instrumental"]?.jsonPrimitive?.booleanOrNull == true
+                            val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
+                            if (evaluateCandidate(
+                                    candTitle, candArtist, lrcDur, candInst, synced,
+                                    title, artist, durationSeconds,
+                                ) != null
+                            ) {
+                                LrcParser.buildTrackLyrics(
+                                    syncedLrc = synced,
+                                    plainLyrics = null,
+                                    source = "LRCLIB Synced",
+                                    targetDuration = durationSeconds,
+                                    lrcDuration = lrcDur,
+                                    allowSpeedScale = allowSpeedScale,
+                                )?.let { return@withContext it }
                             }
                         }
                     }
                 }
 
-                // 2) Search with cleanTitle + cleanArtist, strongly preferring syncedLyrics
+                // 2) Search with cleanTitle + cleanArtist, strictly verified
                 val search1 = queryLrclibSearch("$cleanTitle $cleanArtist")
-                val (synced1, plain1) = pickBestLrcCandidate(search1, durationSeconds)
-                if (synced1 != null) {
-                    val lrcDur = synced1["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                val verified1 = pickVerifiedSyncedCandidate(search1, title, artist, durationSeconds)
+                if (verified1 != null) {
+                    val lrcDur = verified1["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0
                     LrcParser.buildTrackLyrics(
-                        synced1["syncedLyrics"]?.jsonPrimitive?.contentOrNull,
-                        null,
-                        "LRCLIB Synced",
-                        durationSeconds,
-                        lrcDur,
+                        syncedLrc = verified1["syncedLyrics"]?.jsonPrimitive?.contentOrNull,
+                        plainLyrics = null,
+                        source = "LRCLIB Synced",
+                        targetDuration = durationSeconds,
+                        lrcDuration = lrcDur,
+                        allowSpeedScale = allowSpeedScale,
                     )?.let { return@withContext it }
                 }
-                if (plainFallback == null && plain1 != null) {
-                    plain1["plainLyrics"]?.jsonPrimitive?.contentOrNull?.let {
-                        plainFallback = it to (plain1["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0)
-                    }
-                }
 
-                // 3) Title-only fallback (critical for slowed/reverb reuploads with remixer channel names!)
-                if (cleanTitle.length >= 2) {
+                // 3) Title-only fallback ONLY for confirmed slowed/sped-up uploads (still strictly verified)
+                if (allowSpeedScale && cleanTitle.length >= 3) {
                     val search2 = queryLrclibSearch(cleanTitle)
-                    val (synced2, plain2) = pickBestLrcCandidate(search2, durationSeconds)
-                    if (synced2 != null) {
-                        val lrcDur = synced2["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                    val verified2 = pickVerifiedSyncedCandidate(search2, title, artist, durationSeconds)
+                    if (verified2 != null) {
+                        val lrcDur = verified2["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0
                         LrcParser.buildTrackLyrics(
-                            synced2["syncedLyrics"]?.jsonPrimitive?.contentOrNull,
-                            null,
-                            "LRCLIB Synced",
-                            durationSeconds,
-                            lrcDur,
+                            syncedLrc = verified2["syncedLyrics"]?.jsonPrimitive?.contentOrNull,
+                            plainLyrics = null,
+                            source = "LRCLIB Synced",
+                            targetDuration = durationSeconds,
+                            lrcDuration = lrcDur,
+                            allowSpeedScale = true,
                         )?.let { return@withContext it }
                     }
-                    if (plainFallback == null && plain2 != null) {
-                        plain2["plainLyrics"]?.jsonPrimitive?.contentOrNull?.let {
-                            plainFallback = it to (plain2["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0)
-                        }
-                    }
                 }
 
-                // 4) Auto-synced proportional plain fallback so lyrics ALWAYS animate and seek on tap
-                plainFallback?.let { (plainText, lrcDur) ->
-                    LrcParser.buildTrackLyrics(null, plainText, "LRCLIB", durationSeconds, lrcDur)
-                }
+                // Strict Aurora v1.2.0 policy: no fake lyrics if unverified!
+                null
+            }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
             }.getOrNull()
         }
 
@@ -173,7 +301,7 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
     suspend fun fetchSponsorBlock(videoId: String): List<SponsorBlockSegment> = withContext(Dispatchers.IO) {
         runCatching {
             val url = "https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=[%22music_offtopic%22,%22sponsor%22,%22intro%22,%22outro%22]"
-            val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.1.0").build()
+            val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.2.0").build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray

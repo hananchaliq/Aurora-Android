@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.aurora.music.data.AuroraCloudSync
 import com.aurora.music.data.ListenTogetherManager
 import com.aurora.music.data.LyricsAndSpotifyService
 import com.aurora.music.data.OfflineAndStatsStore
@@ -111,6 +112,8 @@ data class AuroraUiState(
     val statsById: Map<String, TrackPlayStat> = emptyMap(),
     val streakDays: Int = 1,
     val totalMinutesListened: Int = 0,
+    val isSyncingCloudVault: Boolean = false,
+    val lastCloudSyncAt: Long? = null,
 
     val liquidGlass: LiquidGlassConfig = LiquidGlassConfig(),
     val listenRoom: ListenRoomState = ListenRoomState(),
@@ -141,6 +144,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     private var seekResumePlaying = false
     private var sleepTimerJob: Job? = null
     private var searchJob: Job? = null
+    private var cloudSyncPushJob: Job? = null
+    private var vaultPlaylistId: String? = null
     private var isApplyingRemoteSync = false
 
     val listenTogether = ListenTogetherManager { payload ->
@@ -286,8 +291,62 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                         likedTracks = mergedLiked,
                     )
                 }
+                syncCloudVaultInternal()
             }
         }
+    }
+
+    fun syncCloudVaultNow() {
+        if (!authStore.getSummary().isSignedIn) return
+        viewModelScope.launch { syncCloudVaultInternal() }
+    }
+
+    private fun scheduleCloudVaultPush() {
+        if (!authStore.getSummary().isSignedIn) return
+        cloudSyncPushJob?.cancel()
+        cloudSyncPushJob = viewModelScope.launch {
+            delay(8_000L)
+            syncCloudVaultInternal()
+        }
+    }
+
+    private suspend fun syncCloudVaultInternal() {
+        if (!authStore.getSummary().isSignedIn || _uiState.value.isSyncingCloudVault) return
+        _uiState.update { it.copy(isSyncingCloudVault = true) }
+        try {
+            val (pid, rawBlob) = ytClient.readAuroraSyncVault()
+            if (pid != null) vaultPlaylistId = pid
+            if (!rawBlob.isNullOrBlank()) {
+                AuroraCloudSync.decode(rawBlob)?.let { remote ->
+                    val merged = AuroraCloudSync.merge(persisted, remote, store.todayKey())
+                    persisted = merged
+                    store.save(persisted)
+                    _uiState.update {
+                        it.copy(
+                            localPlaylists = persisted.localPlaylists,
+                            statsById = persisted.statsById,
+                            streakDays = persisted.streakDays.coerceAtLeast(1),
+                            totalMinutesListened = (persisted.totalSecondsListened / 60.0).toInt(),
+                        )
+                    }
+                }
+            }
+            val payload = AuroraCloudSync.buildPayload(persisted)
+            val encoded = AuroraCloudSync.encode(payload)
+            val (ok, savedId) = ytClient.writeAuroraSyncVault(encoded, vaultPlaylistId)
+            if (savedId != null) vaultPlaylistId = savedId
+            if (ok) {
+                _uiState.update { it.copy(lastCloudSyncAt = System.currentTimeMillis()) }
+            }
+        } finally {
+            _uiState.update { it.copy(isSyncingCloudVault = false) }
+        }
+    }
+
+    suspend fun searchTracksForPoster(query: String): List<Track> {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return emptyList()
+        return ytClient.search(trimmed, SearchFilter.SONGS).tracks
     }
 
     fun onGoogleLoginCookiesCaptured(cookieHeader: String, displayName: String?) {
@@ -296,12 +355,15 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun signOutYouTubeMusic() {
+        cloudSyncPushJob?.cancel()
+        vaultPlaylistId = null
         authStore.signOut()
         _uiState.update {
             it.copy(
                 session = YTMusicSessionSummary(),
                 ytHistory = emptyList(),
                 ytPlaylists = emptyList(),
+                lastCloudSyncAt = null,
             )
         }
         refreshHomeAndAccount()
@@ -867,6 +929,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         persisted = persisted.copy(localPlaylists = next)
         store.save(persisted)
         _uiState.update { it.copy(localPlaylists = next) }
+        scheduleCloudVaultPush()
     }
 
     fun deleteLocalPlaylist(id: String) {
@@ -874,6 +937,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         persisted = persisted.copy(localPlaylists = next)
         store.save(persisted)
         _uiState.update { it.copy(localPlaylists = next) }
+        scheduleCloudVaultPush()
     }
 
     fun downloadOffline(track: Track) {
@@ -967,6 +1031,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun recordHistory(track: Track) {
+        val today = store.todayKey()
         val entry = PlayHistoryEntry("${track.id}_${System.currentTimeMillis()}", track, System.currentTimeMillis())
         val nextHistory = (listOf(entry) + persisted.history.filter { it.track.id != track.id }).take(120)
         val prev = persisted.statsById[track.id]
@@ -977,27 +1042,50 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             totalSeconds = prev?.totalSeconds ?: 0.0,
             lastPlayedAt = System.currentTimeMillis(),
         )
-        persisted = persisted.copy(history = nextHistory, statsById = nextStats)
+        val updatedDays = (persisted.activeDayKeys + today).filter(AuroraCloudSync::isValidDayKey).distinct().sorted().takeLast(180)
+        val computedStreak = AuroraCloudSync.computeStreakFromDayKeys(updatedDays, today).coerceAtLeast(persisted.streakDays.coerceAtLeast(1))
+        persisted = persisted.copy(
+            history = nextHistory,
+            statsById = nextStats,
+            activeDayKeys = updatedDays,
+            streakDays = computedStreak,
+            lastStreakDate = today,
+        )
         store.save(persisted)
-        _uiState.update { it.copy(history = nextHistory, statsById = nextStats) }
+        _uiState.update { it.copy(history = nextHistory, statsById = nextStats, streakDays = computedStreak) }
+        scheduleCloudVaultPush()
     }
 
     private fun accumulateListening(track: Track, deltaSec: Double) {
         val today = store.todayKey()
-        var days = persisted.streakDays.coerceAtLeast(1)
-        if (persisted.lastStreakDate != today) {
-            days = if (persisted.lastStreakDate == store.yesterdayKey()) days + 1 else 1
+        val updatedDays = if (persisted.activeDayKeys.contains(today)) {
+            persisted.activeDayKeys
+        } else {
+            (persisted.activeDayKeys + today).filter(AuroraCloudSync::isValidDayKey).distinct().sorted().takeLast(180)
+        }
+        val computedStreak = AuroraCloudSync.computeStreakFromDayKeys(updatedDays, today)
+        var days = maxOf(persisted.streakDays.coerceAtLeast(1), computedStreak.coerceAtLeast(1))
+        if (persisted.lastStreakDate != today && persisted.lastStreakDate == store.yesterdayKey() && computedStreak < 2) {
+            days = persisted.streakDays + 1
         }
         val totalSec = persisted.totalSecondsListened + deltaSec
+        val nextStats = persisted.statsById.toMutableMap()
+        val prevStat = nextStats[track.id]
+        if (prevStat != null) {
+            nextStats[track.id] = prevStat.copy(totalSeconds = prevStat.totalSeconds + deltaSec)
+        }
         persisted = persisted.copy(
+            activeDayKeys = updatedDays,
             streakDays = days,
             lastStreakDate = today,
             totalSecondsListened = totalSec,
+            statsById = nextStats,
         )
         val mins = (totalSec / 60.0).toInt()
         if (mins != _uiState.value.totalMinutesListened || days != _uiState.value.streakDays) {
             store.save(persisted)
-            _uiState.update { it.copy(streakDays = days, totalMinutesListened = mins) }
+            _uiState.update { it.copy(streakDays = days, totalMinutesListened = mins, statsById = nextStats) }
+            scheduleCloudVaultPush()
         }
     }
 

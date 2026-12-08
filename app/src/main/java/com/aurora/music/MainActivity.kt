@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,6 +23,7 @@ import androidx.compose.ui.Modifier
 import com.aurora.music.model.Track
 import com.aurora.music.player.AuroraPlaybackService
 import com.aurora.music.player.AuroraViewModel
+import com.aurora.music.ui.components.AuroraTab
 import com.aurora.music.ui.components.DynamicIslandLyricsPill
 import com.aurora.music.ui.components.FloatingLiquidGlassNavBar
 import com.aurora.music.ui.components.FloatingLiquidMiniPlayer
@@ -64,7 +64,7 @@ private enum class ModalOverlay {
 @Composable
 private fun AuroraAndroidApp(vm: AuroraViewModel) {
     val state by vm.uiState.collectAsState()
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableStateOf(AuroraTab.HOME) }
     var overlay by remember { mutableStateOf(ModalOverlay.NONE) }
     var posterTrack by remember { mutableStateOf<Track?>(null) }
 
@@ -76,7 +76,7 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
             .navigationBarsPadding(),
     ) {
         when (selectedTab) {
-            0 -> HomeScreen(
+            AuroraTab.HOME -> HomeScreen(
                 state = state,
                 vm = vm,
                 onOpenPoster = { t ->
@@ -85,10 +85,10 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
                 },
                 onSearchMood = { mood ->
                     vm.updateSearch(mood)
-                    selectedTab = 1
+                    selectedTab = AuroraTab.SEARCH
                 },
             )
-            1 -> SearchScreen(
+            AuroraTab.SEARCH -> SearchScreen(
                 state = state,
                 vm = vm,
                 onOpenPoster = { t ->
@@ -96,7 +96,7 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
                     overlay = ModalOverlay.POSTER
                 },
             )
-            2 -> LibraryScreen(
+            AuroraTab.LIBRARY -> LibraryScreen(
                 state = state,
                 vm = vm,
                 onOpenPoster = { t ->
@@ -105,7 +105,7 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
                 },
                 onOpenSpotifyImporter = { overlay = ModalOverlay.SPOTIFY_IMPORT },
             )
-            else -> ProfileHubScreen(
+            AuroraTab.PROFILE -> ProfileHubScreen(
                 state = state,
                 vm = vm,
                 onOpenLogin = { overlay = ModalOverlay.GOOGLE_LOGIN },
@@ -120,10 +120,10 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
         }
 
         DynamicIslandLyricsPill(
+            visible = state.dynamicIslandLyricsEnabled && overlay == ModalOverlay.NONE,
             track = state.currentTrack,
             lyrics = state.lyrics,
-            currentTime = state.currentTimeSeconds,
-            visible = state.dynamicIslandLyricsEnabled && overlay == ModalOverlay.NONE,
+            currentTimeSeconds = state.currentTimeSeconds,
             onClick = { overlay = ModalOverlay.FULL_PLAYER },
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -142,7 +142,7 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
                         isLiked = state.likedTracks.any { it.id == current.id },
                         progress = progress,
                         config = state.liquidGlass,
-                        onOpenPlayer = { overlay = ModalOverlay.FULL_PLAYER },
+                        onOpenFullPlayer = { overlay = ModalOverlay.FULL_PLAYER },
                         onToggleLike = { vm.toggleLike(current) },
                         onTogglePlay = { vm.togglePlayPause() },
                         onNext = { vm.nextTrack() },

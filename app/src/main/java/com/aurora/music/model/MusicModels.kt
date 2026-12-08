@@ -154,15 +154,106 @@ enum class PlaybackMoodPreset(val label: String, val rate: Float, val pitchShift
     NIGHTCORE("Nightcore", 1.24f, true),
 }
 
+enum class AudioToneFilterMode(val label: String) {
+    OFF("Off"),
+    LOFI("Lo-Fi"),
+    UNDERWATER("Underwater"),
+}
+
+enum class AudioEffectTemplate(
+    val label: String,
+    val subtitle: String,
+    val badge: String,
+    val eqPreset: AudioEQPreset,
+    val bandsDb: List<Float>,
+    val playbackRate: Float,
+    val pitchShift: Boolean,
+    val spatial8D: Boolean,
+    val reverbWet: Float,
+    val toneFilter: AudioToneFilterMode,
+) {
+    ORIGINAL(
+        "Original", "Suara murni studio tanpa efek tambahan", "Pure",
+        AudioEQPreset.FLAT, listOf(0f, 0f, 0f, 0f, 0f), 1.0f, false, false, 0f, AudioToneFilterMode.OFF,
+    ),
+    SPATIAL_8D(
+        "8D Audio", "Audio berputar 360° kiri–kanan + ruang luas", "360°",
+        AudioEQPreset.HEADPHONE_IEM, listOf(3.0f, 1.5f, 0.5f, 2.5f, 3.5f), 1.0f, false, true, 0.28f, AudioToneFilterMode.OFF,
+    ),
+    SLOWED_REVERB(
+        "Slowed + Reverb", "Tempo melambat + gema aula yang dalam", "Viral",
+        AudioEQPreset.LATE_NIGHT, listOf(4.2f, 2.2f, -1.0f, 0.5f, -1.5f), 0.85f, true, false, 0.44f, AudioToneFilterMode.OFF,
+    ),
+    ULTRA_SLOWED(
+        "Ultra Slowed", "Tempo super lambat, bass tebal & atmosfer gelap", "Deep",
+        AudioEQPreset.BASS_BOOST, listOf(6.0f, 3.5f, -1.5f, 0.0f, -2.5f), 0.76f, true, false, 0.52f, AudioToneFilterMode.OFF,
+    ),
+    SPED_UP(
+        "Sped Up", "Lebih cepat & energik ala TikTok edit", "TikTok",
+        AudioEQPreset.PHONK_CLUB, listOf(3.5f, 1.5f, 1.0f, 2.5f, 3.0f), 1.15f, true, false, 0.08f, AudioToneFilterMode.OFF,
+    ),
+    NIGHTCORE(
+        "Nightcore", "Tempo kencang, pitch cerah & treble berkilau", "1.24x",
+        AudioEQPreset.HEADPHONE_IEM, listOf(2.5f, 1.0f, 1.5f, 3.5f, 4.5f), 1.24f, true, false, 0.12f, AudioToneFilterMode.OFF,
+    ),
+    BASS_BOOST(
+        "Bass Boost", "Sub-bass berdentum kencang tetap rapi", "Sub+",
+        AudioEQPreset.BASS_BOOST, listOf(8.0f, 5.0f, 0.0f, 1.0f, 2.0f), 1.0f, false, false, 0.0f, AudioToneFilterMode.OFF,
+    ),
+    PHONK_CLUB(
+        "Phonk / Club", "Punchy bass & hi-hat tajam ala sound system", "Club",
+        AudioEQPreset.PHONK_CLUB, listOf(8.5f, 5.5f, -1.5f, 3.0f, 5.0f), 1.0f, false, false, 0.16f, AudioToneFilterMode.OFF,
+    ),
+    CONCERT_HALL(
+        "Concert Hall", "Gema panggung live konser megah & lebar", "Live",
+        AudioEQPreset.ACOUSTIC, listOf(2.5f, 1.0f, 1.5f, 3.0f, 2.5f), 1.0f, false, false, 0.50f, AudioToneFilterMode.OFF,
+    ),
+    LOFI_NOSTALGIA(
+        "Lo-Fi Nostalgia", "Hangat, vintage radio & tenang untuk fokus", "Warm",
+        AudioEQPreset.LATE_NIGHT, listOf(3.0f, 2.5f, -0.5f, -3.5f, -6.5f), 0.94f, true, false, 0.24f, AudioToneFilterMode.LOFI,
+    ),
+    UNDERWATER(
+        "Underwater", "Teredam lembut seolah mendengar dari dalam air", "Muffled",
+        AudioEQPreset.LATE_NIGHT, listOf(5.0f, 1.5f, -5.0f, -8.5f, -10.0f), 0.92f, true, false, 0.36f, AudioToneFilterMode.UNDERWATER,
+    ),
+    VOCAL_STUDIO(
+        "Vokal Studio", "Vokal sangat jernih di depan untuk karaoke", "Clear",
+        AudioEQPreset.VOCAL_CLARITY, listOf(-1.5f, 1.5f, 5.0f, 4.0f, 1.5f), 1.0f, false, false, 0.10f, AudioToneFilterMode.OFF,
+    ),
+}
+
+enum class PosterAspect(val label: String, val width: Int, val height: Int) {
+    STORY_9X16("9:16", 1080, 1920),
+    FEED_4X5("4:5", 1080, 1350),
+    SQUARE_1X1("1:1", 1080, 1080),
+}
+
+enum class PosterCardTheme(
+    val label: String,
+    val primaryHex: String,
+    val secondaryHex: String,
+) {
+    AUTO("Auto Cover", "#4B3B3A", "#2C2327"),
+    MOCHA("Mocha", "#584440", "#382927"),
+    OBSIDIAN("Obsidian", "#23252C", "#121318"),
+    MIDNIGHT("Midnight", "#27334F", "#151D33"),
+    FOREST("Forest", "#263B32", "#14221C"),
+    VELVET("Velvet", "#462B47", "#251629"),
+}
+
 enum class PosterTemplate(val label: String, val badge: String) {
-    FOTOLIVE("Fotolive", "Viral TT"),
+    AUVALYS_CARD("Auvalys Card", "Viral TT"),
+    AURORA_FLOAT("Aurora 3D", "3D Wave"),
+    FOTOLIVE("Fotolive", "Depth"),
+    LYRIC_CINEMA("Lyric Cinema", "Lirik"),
     VINYL("Vinyl", "Piringan"),
-    POLAROID("Polaroid", "Retro"),
-    RECEIPT("Struk", "Receiptify"),
     CD_JEWEL("CD Y2K", "2000s"),
+    CASSETTE("Cassette", "90s Tape"),
+    POLAROID("Polaroid", "Retro"),
     MAGAZINE("Magazine", "Editorial"),
+    RECEIPT("Struk", "Receiptify"),
     LOCKSCREEN("Lockscreen 26", "iOS 26"),
-    NEON("Neon", "Aura"),
+    NEON("Neon Aura", "Glow"),
 }
 
 @Serializable

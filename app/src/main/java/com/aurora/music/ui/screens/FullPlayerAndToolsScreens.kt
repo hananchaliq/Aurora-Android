@@ -4,17 +4,35 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +44,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,17 +52,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -64,6 +88,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,18 +96,31 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -90,10 +128,15 @@ import coil.compose.AsyncImage
 import com.aurora.music.data.GuitarChordService
 import com.aurora.music.data.LrcParser
 import com.aurora.music.media.PosterBitmapAndVideoExporter
+import com.aurora.music.media.PosterRenderOptions
 import com.aurora.music.model.AudioEQPreset
+import com.aurora.music.model.AudioEffectTemplate
 import com.aurora.music.model.AudioQuality
+import com.aurora.music.model.AudioToneFilterMode
 import com.aurora.music.model.LyricsTranslateLang
 import com.aurora.music.model.PlaybackMoodPreset
+import com.aurora.music.model.PosterAspect
+import com.aurora.music.model.PosterCardTheme
 import com.aurora.music.model.PosterTemplate
 import com.aurora.music.model.RepeatMode
 import com.aurora.music.model.ShuffleMode
@@ -101,12 +144,252 @@ import com.aurora.music.model.Track
 import com.aurora.music.model.formatDuration
 import com.aurora.music.player.AuroraUiState
 import com.aurora.music.player.AuroraViewModel
+import com.aurora.music.ui.components.AuroraPlayingBars
 import com.aurora.music.ui.components.GuitarFretboardDiagram
 import com.aurora.music.ui.theme.AuroraColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Composable
+private fun AuroraLivingScrubber(
+    currentSeconds: Double,
+    durationSeconds: Double,
+    isPlaying: Boolean,
+    onScrubStartOrMove: (Double) -> Unit,
+    onScrubCommit: (Double) -> Unit,
+    onScrubCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val safeDur = durationSeconds.coerceAtLeast(1.0)
+    val latestDur by rememberUpdatedState(safeDur)
+    val latestMove by rememberUpdatedState(onScrubStartOrMove)
+    val latestCommit by rememberUpdatedState(onScrubCommit)
+    val latestCancel by rememberUpdatedState(onScrubCancel)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragRatio by remember { mutableFloatStateOf(0f) }
+    var trackWidthPx by remember { mutableIntStateOf(1) }
+
+    val displayRatio = if (isDragging) {
+        dragRatio.coerceIn(0f, 1f)
+    } else {
+        (currentSeconds / safeDur).toFloat().coerceIn(0f, 1f)
+    }
+    val displayTime = displayRatio * safeDur
+
+    val barHeight by animateDpAsState(
+        targetValue = if (isDragging) 8.dp else 4.5.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "scrubberHeight",
+    )
+    val thumbRadius by animateDpAsState(
+        targetValue = if (isDragging) 8.5.dp else 5.dp,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "thumbRadius",
+    )
+
+    val shimmerTransition = rememberInfiniteTransition(label = "scrubberShimmer")
+    val shimmerPhase by shimmerTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2200, easing = LinearEasing),
+            repeatMode = AnimRepeatMode.Restart,
+        ),
+        label = "shimmerPhase",
+    )
+
+    val density = LocalDensity.current
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .onSizeChanged { trackWidthPx = it.width.coerceAtLeast(1) }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val ratio = (offset.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                        latestCommit(ratio * latestDur)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            val ratio = (offset.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                            dragRatio = ratio
+                            latestMove(ratio * latestDur)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val ratio = (change.position.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                            dragRatio = ratio
+                            latestMove(ratio * latestDur)
+                        },
+                        onDragEnd = {
+                            val target = dragRatio.coerceIn(0f, 1f) * latestDur
+                            isDragging = false
+                            latestCommit(target)
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            latestCancel()
+                        },
+                    )
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            // Floating timestamp bubble while dragging
+            AnimatedVisibility(
+                visible = isDragging,
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        val thumbX = (displayRatio * trackWidthPx).roundToInt()
+                        val bubbleHalfPx = with(density) { 26.dp.roundToPx() }
+                        IntOffset(
+                            x = (thumbX - bubbleHalfPx).coerceIn(0, (trackWidthPx - bubbleHalfPx * 2).coerceAtLeast(0)),
+                            y = with(density) { (-22).dp.roundToPx() },
+                        )
+                    },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xEE18191E))
+                        .border(1.dp, AuroraColors.Cyan.copy(alpha = 0.55f), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = formatDuration(displayTime),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            Canvas(modifier = Modifier.fillMaxWidth().height(24.dp)) {
+                val h = barHeight.toPx()
+                val cy = size.height / 2f
+                val corner = CornerRadius(h / 2f, h / 2f)
+                val fillW = (size.width * displayRatio).coerceIn(0f, size.width)
+
+                // Unplayed track
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.19f),
+                    topLeft = Offset(0f, cy - h / 2f),
+                    size = Size(size.width, h),
+                    cornerRadius = corner,
+                )
+
+                // Played track gradient (living cyan -> mint shimmer while playing)
+                if (fillW > 1f) {
+                    val brush = if (isPlaying || isDragging) {
+                        val sx = (shimmerPhase * fillW).coerceIn(-80f, size.width + 80f)
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                AuroraColors.Cyan,
+                                AuroraColors.Mint,
+                                Color.White,
+                                AuroraColors.Cyan,
+                            ),
+                            startX = sx - 90f,
+                            endX = sx + 90f,
+                        )
+                    } else {
+                        Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.9f), AuroraColors.Cyan))
+                    }
+                    drawRoundRect(
+                        brush = brush,
+                        topLeft = Offset(0f, cy - h / 2f),
+                        size = Size(fillW, h),
+                        cornerRadius = corner,
+                    )
+                }
+
+                // Glowing interactive thumb
+                val tr = thumbRadius.toPx()
+                if (isDragging) {
+                    drawCircle(
+                        color = AuroraColors.Cyan.copy(alpha = 0.34f),
+                        radius = tr * 1.9f,
+                        center = Offset(fillW.coerceIn(tr, size.width - tr), cy),
+                    )
+                }
+                drawCircle(
+                    color = Color.White,
+                    radius = tr,
+                    center = Offset(fillW.coerceIn(tr, size.width - tr), cy),
+                )
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                formatDuration(displayTime),
+                color = if (isDragging) AuroraColors.Cyan else AuroraColors.TextSecondary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                "-${formatDuration((safeDur - displayTime).coerceAtLeast(0.0))}",
+                color = AuroraColors.TextSecondary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun KaraokeWordHighlightedText(
+    text: String,
+    isActive: Boolean,
+    isPast: Boolean,
+    lineProgress: Float,
+    fontSizeSp: Float,
+) {
+    if (!isActive) {
+        Text(
+            text = text,
+            color = if (isPast) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.34f),
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.32f).sp,
+        )
+        return
+    }
+    val words = remember(text) { text.split(" ") }
+    val annotated = buildAnnotatedString {
+        words.forEachIndexed { i, word ->
+            val wordStart = i.toFloat() / words.size.coerceAtLeast(1)
+            val wordEnd = (i + 1).toFloat() / words.size.coerceAtLeast(1)
+            val lit = ((lineProgress - wordStart) / (wordEnd - wordStart).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+            val wordColor = when {
+                lit >= 0.85f -> Color.White
+                lit > 0.15f -> Color(0xFF9DF2FF)
+                else -> Color.White.copy(alpha = 0.48f)
+            }
+            withStyle(SpanStyle(color = wordColor, fontWeight = FontWeight.ExtraBold)) {
+                append(word)
+            }
+            if (i < words.lastIndex) append(" ")
+        }
+    }
+    Text(
+        text = annotated,
+        fontSize = fontSizeSp.sp,
+        lineHeight = (fontSizeSp * 1.32f).sp,
+    )
+}
 
 @Composable
 fun FullPlayerScreen(
@@ -114,128 +397,360 @@ fun FullPlayerScreen(
     vm: AuroraViewModel,
     onDismiss: () -> Unit,
     onOpenAudioFX: () -> Unit,
+    onOpenListenTogether: () -> Unit,
     onOpenPoster: (Track) -> Unit,
 ) {
     val track = state.currentTrack ?: return
     var mode by remember { mutableIntStateOf(0) } // 0 = Cover, 1 = Lirik, 2 = Chord, 3 = Antrean
     var transpose by remember { mutableIntStateOf(0) }
     var capo by remember { mutableIntStateOf(0) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var showHeartBurst by remember { mutableStateOf(false) }
 
     val isLiked = state.likedTracks.any { it.id == track.id }
+    val isOffline = state.offlineTracks.any { it.id == track.id }
     val safeDur = state.durationSeconds.coerceAtLeast(1.0)
     val chordChart = remember(track, state.lyrics) { GuitarChordService.generateChordChart(track, state.lyrics) }
     val effectiveShift = transpose - capo
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF151929), Color(0xFF0A0C14), Color(0xFF05060A))
-                )
-            )
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar
+    // Living ambient background breathing animation when playing (matching Aurora iOS & Windows!)
+    val infinite = rememberInfiniteTransition(label = "ambientBackdrop")
+    val ambientScale by infinite.animateFloat(
+        initialValue = 1.18f,
+        targetValue = 1.32f,
+        animationSpec = infiniteRepeatable(tween(9500, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
+        label = "ambientScale",
+    )
+    val ambientDriftX by infinite.animateFloat(
+        initialValue = -16f,
+        targetValue = 16f,
+        animationSpec = infiniteRepeatable(tween(11500, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
+        label = "ambientDriftX",
+    )
+    val coverPlayScale by animateFloatAsState(
+        targetValue = if (state.isPlaying) 1.0f else 0.90f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+        label = "coverPlayScale",
+    )
+    val animatedDragX by animateFloatAsState(
+        targetValue = dragOffsetX,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "coverDragX",
+    )
+
+    LaunchedEffect(showHeartBurst) {
+        if (showHeartBurst) {
+            delay(760)
+            showHeartBurst = false
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF050508))) {
+        // 1) Vivid Living Blurred Album Cover Photo Backdrop (API 31+ GPU blur + smooth darkened fallback on API 26-30)
+        val hasHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        AsyncImage(
+            model = track.upgradedArtworkUrl(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val s = if (state.isPlaying) ambientScale else 1.18f
+                    scaleX = s
+                    scaleY = s
+                    translationX = if (state.isPlaying) ambientDriftX else 0f
+                    alpha = if (hasHardwareBlur) 0.68f else 0.34f
+                }
+                .blur(46.dp),
+        )
+        // Secondary subtle ambient glow & balanced readability scrim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color(if (hasHardwareBlur) 0x8805060B else 0xB805060B),
+                            0.42f to Color(if (hasHardwareBlur) 0x52080A12 else 0xA8080A12),
+                            0.78f to Color(0xC605060A),
+                            1.0f to Color(0xEE040508),
+                        ),
+                    ),
+                ),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            // Exact iOS Top Header Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Tutup", tint = Color.White, modifier = Modifier.size(30.dp))
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x28FFFFFF))
+                        .border(1.dp, Color(0x30FFFFFF), CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Tutup", tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x26000000))
+                        .border(1.dp, Color(0x2EFFFFFF), CircleShape)
+                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(AuroraColors.Cyan))
+                    Text(
+                        text = if (state.effectTemplate != AudioEffectTemplate.ORIGINAL) {
+                            "${state.streamBadge.take(12)} • ${state.effectTemplate.label}"
+                        } else {
+                            state.streamBadge
+                        },
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
                 }
                 Box(
                     modifier = Modifier
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0x1FFFFFFF))
-                        .border(1.dp, Color(0x2EFFFFFF), CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                        .background(Color(0x28FFFFFF))
+                        .border(1.dp, Color(0x30FFFFFF), CircleShape)
+                        .clickable { onOpenPoster(track) },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(state.streamBadge, color = AuroraColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                IconButton(onClick = { onOpenPoster(track) }) {
-                    Icon(Icons.Rounded.Image, contentDescription = "Poster", tint = Color.White)
+                    Icon(Icons.Rounded.Image, contentDescription = "Poster", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
 
-            // 4-Mode switcher
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                listOf("Cover", "Lirik", "Chord", "Antrean").forEachIndexed { idx, label ->
-                    FilterChip(
-                        selected = mode == idx,
-                        onClick = { mode = idx },
-                        label = { Text(label, fontSize = 12.sp) },
-                        modifier = Modifier.weight(1f),
-                    )
+            // Exact Aurora iOS Centered White-Pill Segmented Switcher (Cover | Lirik | Chord)
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x33000000))
+                        .border(1.dp, Color(0x24FFFFFF), CircleShape)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    listOf(0 to "Cover", 1 to "Lirik", 2 to "Chord").forEach { (idx, label) ->
+                        val selected = mode == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) Color.White else Color.Transparent)
+                                .clickable { mode = idx }
+                                .padding(horizontal = 20.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) Color.Black else Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
             }
 
-            // Center Stage
+            // Center Interactive Stage
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (mode) {
-                    0 -> Column(
+                    0 -> Box(
                         modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                        contentAlignment = Alignment.Center,
                     ) {
                         AsyncImage(
                             model = track.upgradedArtworkUrl(),
                             contentDescription = track.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .fillMaxWidth(0.86f)
+                                .fillMaxWidth(0.88f)
                                 .aspectRatio(1f)
+                                .graphicsLayer {
+                                    scaleX = coverPlayScale
+                                    scaleY = coverPlayScale
+                                    translationX = animatedDragX * 0.45f
+                                    rotationY = (animatedDragX / 24f).coerceIn(-16f, 16f)
+                                    cameraDistance = 14f * density
+                                }
                                 .clip(RoundedCornerShape(28.dp))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(28.dp))
+                                .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(28.dp))
                                 .pointerInput(track.id) {
-                                    detectTapGestures(onDoubleTap = { vm.toggleLike(track) })
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            if (!isLiked) vm.toggleLike(track)
+                                            showHeartBurst = true
+                                        },
+                                    )
+                                }
+                                .pointerInput(track.id) {
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-220f, 220f)
+                                        },
+                                        onDragEnd = {
+                                            if (dragOffsetX < -95f) vm.nextTrack()
+                                            else if (dragOffsetX > 95f) vm.previousTrack()
+                                            dragOffsetX = 0f
+                                        },
+                                        onDragCancel = { dragOffsetX = 0f },
+                                    )
                                 },
                         )
+
+                        // Double-tap pink heart burst overlay
+                        AnimatedVisibility(
+                            visible = showHeartBurst,
+                            enter = scaleIn(
+                                initialScale = 0.35f,
+                                animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+                            ) + fadeIn(),
+                            exit = scaleOut(targetScale = 1.4f) + fadeOut(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = AuroraColors.Rose,
+                                modifier = Modifier.size(92.dp),
+                            )
+                        }
                     }
 
                     1 -> Column(modifier = Modifier.fillMaxSize()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                            listOf(
-                                LyricsTranslateLang.OFF to "Asli",
-                                LyricsTranslateLang.ID to "Indonesia",
-                                LyricsTranslateLang.EN to "English",
-                            ).forEach { (lang, label) ->
-                                FilterChip(
-                                    selected = state.translateLang == lang,
-                                    onClick = { vm.setLyricsTranslation(lang) },
-                                    label = { Text(label, fontSize = 11.sp) },
-                                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    LyricsTranslateLang.OFF to "Asli",
+                                    LyricsTranslateLang.ID to "Indonesia",
+                                    LyricsTranslateLang.EN to "English",
+                                ).forEach { (lang, label) ->
+                                    val sel = state.translateLang == lang
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (sel) AuroraColors.Cyan else Color(0x24FFFFFF))
+                                            .clickable { vm.setLyricsTranslation(lang) }
+                                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (sel) Color.Black else Color.White.copy(alpha = 0.85f),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
                             }
+                            Text(
+                                text = "Ketuk lirik untuk lompat",
+                                color = Color.White.copy(alpha = 0.55f),
+                                fontSize = 10.5.sp,
+                            )
                         }
+
                         val lines = state.lyrics?.lines.orEmpty()
                         val activeIdx = remember(lines, state.currentTimeSeconds) {
-                            if (state.lyrics?.isSynced == true) LrcParser.findActiveIndex(lines, state.currentTimeSeconds) else -1
+                            LrcParser.findActiveIndex(lines, state.currentTimeSeconds)
                         }
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            itemsIndexed(lines) { idx, line ->
-                                val active = idx == activeIdx
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (active) Color(0x1FFFFFFF) else Color.Transparent)
-                                        .clickable { line.timeSeconds?.let { vm.commitSeek(it) } }
-                                        .padding(10.dp),
-                                ) {
-                                    Text(
-                                        text = line.text,
-                                        color = if (active) Color.White else Color.White.copy(alpha = 0.55f),
-                                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        fontSize = if (active) 19.sp else 15.sp,
+                        val listState = rememberLazyListState()
+
+                        LaunchedEffect(activeIdx, mode) {
+                            if (mode == 1 && activeIdx >= 0 && activeIdx < lines.size) {
+                                val target = (activeIdx - 2).coerceAtLeast(0)
+                                listState.animateScrollToItem(target)
+                            }
+                        }
+
+                        if (state.isLoadingLyrics) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = AuroraColors.Cyan)
+                            }
+                        } else if (lines.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Lirik belum ditemukan untuk lagu ini.",
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 14.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(vertical = 28.dp),
+                            ) {
+                                itemsIndexed(lines, key = { idx, item -> "${item.id}_$idx" }) { idx, line ->
+                                    val isActive = idx == activeIdx
+                                    val isPast = activeIdx >= 0 && idx < activeIdx
+                                    val lineStart = line.timeSeconds ?: 0.0
+                                    val lineEnd = lines.getOrNull(idx + 1)?.timeSeconds ?: (lineStart + 4.2)
+                                    val lineSpan = (lineEnd - lineStart).coerceAtLeast(0.8)
+                                    val lineProgress = ((state.currentTimeSeconds - lineStart) / lineSpan).toFloat().coerceIn(0f, 1f)
+
+                                    val lineScale by animateFloatAsState(
+                                        targetValue = if (isActive) 1.03f else 0.96f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                                        label = "lyricScale",
                                     )
-                                    val tr = state.translatedLines?.getOrNull(idx)
-                                    if (state.translateLang != LyricsTranslateLang.OFF && !tr.isNullOrBlank()) {
-                                        Text(tr, color = AuroraColors.Cyan, fontSize = 12.sp)
+                                    val lineAlpha by animateFloatAsState(
+                                        targetValue = if (isActive) 1f else if (abs(idx - activeIdx) <= 1) 0.56f else 0.34f,
+                                        animationSpec = tween(260),
+                                        label = "lyricAlpha",
+                                    )
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                scaleX = lineScale
+                                                scaleY = lineScale
+                                                alpha = lineAlpha
+                                            }
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(if (isActive) Color(0x22FFFFFF) else Color.Transparent)
+                                            .clickable {
+                                                val jumpTo = line.timeSeconds
+                                                    ?: ((idx.toDouble() / lines.size.coerceAtLeast(1)) * safeDur)
+                                                vm.seekAndPlay(jumpTo)
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    ) {
+                                        KaraokeWordHighlightedText(
+                                            text = line.text,
+                                            isActive = isActive,
+                                            isPast = isPast,
+                                            lineProgress = lineProgress,
+                                            fontSizeSp = if (isActive) 22f else 17f,
+                                        )
+                                        val tr = state.translatedLines?.getOrNull(idx)
+                                        if (state.translateLang != LyricsTranslateLang.OFF && !tr.isNullOrBlank()) {
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                text = tr,
+                                                color = if (isActive) AuroraColors.Cyan else AuroraColors.Cyan.copy(alpha = 0.55f),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -262,7 +777,7 @@ fun FullPlayerScreen(
                                 shape = CircleShape,
                             ) { Text("Kunci Mudah", fontSize = 11.sp) }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Transpose: $transpose", color = AuroraColors.TextSecondary, fontSize = 12.sp)
                             Button(onClick = { transpose = (transpose - 1).coerceAtLeast(-6) }) { Text("-") }
                             Button(onClick = { transpose = (transpose + 1).coerceAtMost(6) }) { Text("+") }
@@ -279,8 +794,8 @@ fun FullPlayerScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0x0FFFFFFF))
-                                        .clickable { line.timeSeconds?.let { vm.commitSeek(it) } }
+                                        .background(Color(0x16FFFFFF))
+                                        .clickable { line.timeSeconds?.let { vm.seekAndPlay(it) } }
                                         .padding(10.dp),
                                 ) {
                                     val chordsText = line.segments.mapNotNull { it.chord }
@@ -293,25 +808,35 @@ fun FullPlayerScreen(
                     }
 
                     3 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        itemsIndexed(state.queue) { idx, qTrack ->
+                        itemsIndexed(state.queue, key = { idx, t -> "${idx}_${t.id}" }) { idx, qTrack ->
                             val isCur = idx == state.currentIndex
                             val isSmart = state.smartInjectedTrackIds.contains(qTrack.id)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isCur) Color(0x22FFFFFF) else Color(0x0AFFFFFF))
+                                    .background(if (isCur) Color(0x28FFFFFF) else Color(0x14000000))
                                     .clickable { vm.jumpToQueueIndex(idx) }
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                AsyncImage(
-                                    model = qTrack.upgradedArtworkUrl(),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
-                                )
+                                Box(modifier = Modifier.size(42.dp)) {
+                                    AsyncImage(
+                                        model = qTrack.upgradedArtworkUrl(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
+                                    )
+                                    if (isCur) {
+                                        Box(
+                                            modifier = Modifier.matchParentSize().clip(RoundedCornerShape(8.dp)).background(Color(0x88000000)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            AuroraPlayingBars(isPlaying = state.isPlaying)
+                                        }
+                                    }
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
@@ -335,36 +860,56 @@ fun FullPlayerScreen(
                 }
             }
 
-            // Track Info + Like
+            // Track Info + Heart Button
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(track.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, color = AuroraColors.TextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        track.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 21.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        track.artist,
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 14.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                IconButton(onClick = { vm.toggleLike(track) }) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x1EFFFFFF))
+                        .border(1.dp, Color(0x28FFFFFF), CircleShape)
+                        .clickable { vm.toggleLike(track) },
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = "Suka",
                         tint = if (isLiked) AuroraColors.Rose else Color.White,
+                        modifier = Modifier.size(21.dp),
                     )
                 }
             }
 
-            // Zero-Stall Scrubber
-            Slider(
-                value = state.currentTimeSeconds.toFloat().coerceIn(0f, safeDur.toFloat()),
-                valueRange = 0f..safeDur.toFloat(),
-                onValueChange = { vm.beginSeek(it.toDouble()) },
-                onValueChangeFinished = { vm.commitSeek(state.currentTimeSeconds) },
+            // Living Interactive Shimmer Scrubber (Zero-Stutter Instant Seek)
+            AuroraLivingScrubber(
+                currentSeconds = state.currentTimeSeconds,
+                durationSeconds = safeDur,
+                isPlaying = state.isPlaying,
+                onScrubStartOrMove = { vm.beginSeek(it) },
+                onScrubCommit = { vm.commitSeek(it) },
+                onScrubCancel = { vm.cancelSeek() },
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(state.currentTimeSeconds), color = AuroraColors.TextSecondary, fontSize = 11.sp)
-                Text(formatDuration(safeDur), color = AuroraColors.TextSecondary, fontSize = 11.sp)
-            }
 
             // Transport Controls (with 3-Mode Spotify Smart Shuffle!)
             Row(
@@ -379,16 +924,25 @@ fun FullPlayerScreen(
                         tint = when (state.shuffleMode) {
                             ShuffleMode.SMART -> AuroraColors.Mint
                             ShuffleMode.STANDARD -> AuroraColors.Cyan
-                            ShuffleMode.OFF -> Color.White.copy(alpha = 0.55f)
+                            ShuffleMode.OFF -> Color.White.copy(alpha = 0.58f)
                         },
                     )
                 }
                 IconButton(onClick = { vm.previousTrack() }) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Prev", tint = Color.White, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Prev", tint = Color.White, modifier = Modifier.size(36.dp))
                 }
+                val playBtnScale by animateFloatAsState(
+                    targetValue = if (state.isPlaying) 1.0f else 0.94f,
+                    animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+                    label = "playScale",
+                )
                 Box(
                     modifier = Modifier
-                        .size(66.dp)
+                        .size(68.dp)
+                        .graphicsLayer {
+                            scaleX = playBtnScale
+                            scaleY = playBtnScale
+                        }
                         .clip(CircleShape)
                         .background(Color.White)
                         .clickable { vm.togglePlayPause() },
@@ -401,36 +955,71 @@ fun FullPlayerScreen(
                             if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = "Play/Pause",
                             tint = Color.Black,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(36.dp),
                         )
                     }
                 }
                 IconButton(onClick = { vm.nextTrack() }) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(36.dp))
                 }
                 IconButton(onClick = { vm.cycleRepeatMode() }) {
                     Icon(
                         if (state.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         contentDescription = "Repeat",
-                        tint = if (state.repeatMode != RepeatMode.OFF) AuroraColors.Cyan else Color.White.copy(alpha = 0.55f),
+                        tint = if (state.repeatMode != RepeatMode.OFF) AuroraColors.Cyan else Color.White.copy(alpha = 0.58f),
                     )
                 }
             }
 
-            // Bottom quick tools pill
+            // Exact Aurora iOS 6-Icon Bottom Glass Utility Capsule (Lirik | Poster | Bareng | Audio FX | Offline | Antrean)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(CircleShape)
-                    .background(Color(0x16FFFFFF))
-                    .border(1.dp, Color(0x22FFFFFF), CircleShape)
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .background(Color(0x24FFFFFF))
+                    .border(1.dp, Color(0x2CFFFFFF), CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { mode = 1 }) { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Lirik", tint = Color.White) }
-                IconButton(onClick = onOpenAudioFX) { Icon(Icons.Rounded.Equalizer, contentDescription = "EQ", tint = Color.White) }
-                IconButton(onClick = { vm.downloadOffline(track) }) { Icon(Icons.Rounded.Download, contentDescription = "Offline", tint = Color.White) }
-                IconButton(onClick = { mode = 3 }) { Icon(Icons.Rounded.QueueMusic, contentDescription = "Antrean", tint = Color.White) }
+                IconButton(onClick = { mode = if (mode == 1) 0 else 1 }) {
+                    Icon(
+                        Icons.Rounded.Lyrics,
+                        contentDescription = "Lirik",
+                        tint = if (mode == 1) AuroraColors.Cyan else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                IconButton(onClick = { onOpenPoster(track) }) {
+                    Icon(Icons.Rounded.Image, contentDescription = "Poster Studio", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(21.dp))
+                }
+                IconButton(onClick = onOpenListenTogether) {
+                    Icon(Icons.Rounded.Groups, contentDescription = "Dengar Bersama", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(21.dp))
+                }
+                IconButton(onClick = onOpenAudioFX) {
+                    Icon(
+                        Icons.Rounded.Equalizer,
+                        contentDescription = "Audio FX",
+                        tint = if (state.effectTemplate != AudioEffectTemplate.ORIGINAL) AuroraColors.Mint else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                IconButton(onClick = { vm.downloadOffline(track) }) {
+                    Icon(
+                        if (isOffline) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                        contentDescription = "Offline",
+                        tint = if (isOffline) AuroraColors.Mint else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                IconButton(onClick = { mode = if (mode == 3) 0 else 3 }) {
+                    Icon(
+                        Icons.Rounded.QueueMusic,
+                        contentDescription = "Antrean",
+                        tint = if (mode == 3) AuroraColors.Cyan else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
             }
         }
     }
@@ -444,9 +1033,17 @@ fun PosterStudioScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var template by remember { mutableStateOf(PosterTemplate.FOTOLIVE) }
-    var isStory9x16 by remember { mutableStateOf(true) }
+    var template by remember { mutableStateOf(PosterTemplate.AUVALYS_CARD) }
+    var aspect by remember { mutableStateOf(PosterAspect.STORY_9X16) }
+    var cardTheme by remember { mutableStateOf(PosterCardTheme.AUTO) }
     var quote by remember { mutableStateOf("") }
+    var customTitle by remember { mutableStateOf(track.title) }
+    var customArtist by remember { mutableStateOf(track.artist) }
+    var bgBlur by remember { mutableFloatStateOf(0.55f) }
+    var progressRatio by remember { mutableFloatStateOf(0.44f) }
+    var showControls by remember { mutableStateOf(true) }
+    var showHeart by remember { mutableStateOf(true) }
+    var showWatermark by remember { mutableStateOf(true) }
     var clipStart by remember { mutableFloatStateOf(0f) }
     var clipDur by remember { mutableFloatStateOf(12f) }
     var artBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -458,13 +1055,22 @@ fun PosterStudioScreen(
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             scope.launch(Dispatchers.IO) {
-                val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / sample > 1400 || bounds.outHeight / sample > 1400) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
                 withContext(Dispatchers.Main) { photoBitmap = bmp }
             }
         }
     }
 
     LaunchedEffect(track.id) {
+        customTitle = track.title
+        customArtist = track.artist
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 URL(track.upgradedArtworkUrl()).openStream().use { BitmapFactory.decodeStream(it) }
@@ -473,15 +1079,30 @@ fun PosterStudioScreen(
         artBitmap = loaded
     }
 
-    LaunchedEffect(track.id, template, isStory9x16, quote, artBitmap, photoBitmap) {
+    LaunchedEffect(
+        track.id, template, aspect, cardTheme, quote, customTitle, customArtist,
+        bgBlur, progressRatio, showControls, showHeart, showWatermark, artBitmap, photoBitmap,
+    ) {
+        delay(65)
+        val opts = PosterRenderOptions(
+            template = template,
+            aspect = aspect,
+            cardTheme = cardTheme,
+            quote = quote,
+            customTitle = customTitle,
+            customArtist = customArtist,
+            bgBlur = bgBlur,
+            progressRatio = progressRatio,
+            showControls = showControls,
+            showHeart = showHeart,
+            showWatermark = showWatermark,
+        )
         val rendered = withContext(Dispatchers.Default) {
             PosterBitmapAndVideoExporter.renderPosterBitmap(
                 track = track,
-                template = template,
-                quote = quote,
                 artworkBitmap = artBitmap,
                 customPhotoBitmap = photoBitmap,
-                isStory9x16 = isStory9x16,
+                options = opts,
             )
         }
         previewBitmap = rendered
@@ -494,7 +1115,10 @@ fun PosterStudioScreen(
     ) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Auvalys Poster & Video Studio", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                Column {
+                    Text("Auvalys & Aurora Poster Studio", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                    Text("12 Template • Kustom Penuh • Watermark Ikon Transparan", color = AuroraColors.TextSecondary, fontSize = 11.5.sp)
+                }
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Tutup", tint = Color.White) }
             }
         }
@@ -502,51 +1126,117 @@ fun PosterStudioScreen(
         item {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 previewBitmap?.let { bmp ->
+                    val aspectRatio = aspect.width.toFloat() / aspect.height.toFloat()
                     Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "Poster Preview",
                         modifier = Modifier
-                            .fillMaxWidth(0.68f)
-                            .aspectRatio(if (isStory9x16) 9f / 16f else 4f / 5f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp)),
+                            .fillMaxWidth(if (aspect == PosterAspect.STORY_9X16) 0.66f else 0.80f)
+                            .aspectRatio(aspectRatio)
+                            .clip(RoundedCornerShape(22.dp))
+                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp)),
                     )
                 }
             }
         }
 
         item {
+            Text("Pilih Template (12 Gaya)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Spacer(Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(PosterTemplate.entries) { tpl ->
                     FilterChip(
                         selected = template == tpl,
                         onClick = { template = tpl },
-                        label = { Text(tpl.label, fontSize = 12.sp) },
+                        label = { Text("${tpl.label} · ${tpl.badge}", fontSize = 12.sp) },
                     )
                 }
             }
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = isStory9x16, onClick = { isStory9x16 = true }, label = { Text("9:16 TikTok") })
-                FilterChip(selected = !isStory9x16, onClick = { isStory9x16 = false }, label = { Text("4:5 Feed") })
-                Button(onClick = { photoPicker.launch("image/*") }) { Text("Foto Kustom") }
+            Text("Rasio & Warna Kartu", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PosterAspect.entries.forEach { asp ->
+                    FilterChip(
+                        selected = aspect == asp,
+                        onClick = { aspect = asp },
+                        label = { Text(asp.label, fontSize = 12.sp) },
+                    )
+                }
+                Button(onClick = { photoPicker.launch("image/*") }, shape = CircleShape) {
+                    Text("Foto Kustom", fontSize = 12.sp)
+                }
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = quote,
-                onValueChange = { quote = it },
-                placeholder = { Text("Kutipan lirik / caption poster...") },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("Mulai Klip: ${formatDuration(clipStart.toDouble())} • Durasi: ${clipDur.toInt()} dtk", color = AuroraColors.Cyan, fontSize = 12.sp)
-            Slider(value = clipStart, valueRange = 0f..track.durationSeconds.toFloat().coerceAtLeast(30f), onValueChange = { clipStart = it })
-            Slider(value = clipDur, valueRange = 10f..15f, onValueChange = { clipDur = it })
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(PosterCardTheme.entries) { theme ->
+                    FilterChip(
+                        selected = cardTheme == theme,
+                        onClick = { cardTheme = theme },
+                        label = { Text(theme.label, fontSize = 11.5.sp) },
+                    )
+                }
+            }
         }
 
         item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0x12FFFFFF))
+                    .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Kustomisasi Teks & Visual", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = customTitle,
+                    onValueChange = { customTitle = it },
+                    label = { Text("Judul Lagu di Poster") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = customArtist,
+                    onValueChange = { customArtist = it },
+                    label = { Text("Nama Artis di Poster") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = quote,
+                    onValueChange = { quote = it },
+                    label = { Text("Kutipan Lirik / Caption (Opsional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("Blur Latar Belakang: ${(bgBlur * 100).roundToInt()}%", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+                Slider(value = bgBlur, valueRange = 0f..1f, onValueChange = { bgBlur = it })
+                Text("Posisi Progress Lagu: ${(progressRatio * 100).roundToInt()}%", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+                Slider(value = progressRatio, valueRange = 0.08f..0.92f, onValueChange = { progressRatio = it })
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tombol Kontrol (⏮ ⏸ ⏭)", color = Color.White, fontSize = 13.sp)
+                    Switch(checked = showControls, onCheckedChange = { showControls = it })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ikon Hati (Like)", color = Color.White, fontSize = 13.sp)
+                    Switch(checked = showHeart, onCheckedChange = { showHeart = it })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Watermark Ikon Aurora (Transparan)", color = Color.White, fontSize = 13.sp)
+                    Switch(checked = showWatermark, onCheckedChange = { showWatermark = it })
+                }
+            }
+        }
+
+        item {
+            Text("Klip Musik MP4 • Mulai: ${formatDuration(clipStart.toDouble())} • Durasi: ${clipDur.toInt()} dtk", color = AuroraColors.Cyan, fontSize = 12.sp)
+            Slider(value = clipStart, valueRange = 0f..track.durationSeconds.toFloat().coerceAtLeast(30f), onValueChange = { clipStart = it })
+            Slider(value = clipDur, valueRange = 10f..15f, onValueChange = { clipDur = it })
+
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {
@@ -607,11 +1297,123 @@ fun AudioFXScreen(state: AuroraUiState, vm: AuroraViewModel, onClose: () -> Unit
     ) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Audio FX & 5-Band EQ", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+                Column {
+                    Text("Audio FX Studio & 8D DSP", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+                    Text("12 Template Auralys • 8D Spatial • Hall Reverb • 5-Band EQ", color = AuroraColors.TextSecondary, fontSize = 11.5.sp)
+                }
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Tutup", tint = Color.White) }
             }
         }
+
+        // 12 Auralys-Style Audio Effect Templates Grid (2 columns)
         item {
+            Text("Template Efek Audio (1-Klik)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AudioEffectTemplate.entries.chunked(2).forEach { pair ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { tpl ->
+                            val selected = state.effectTemplate == tpl
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) Color(0x246BDCFF) else Color(0x12FFFFFF))
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) AuroraColors.Cyan else Color(0x1FFFFFFF),
+                                        shape = RoundedCornerShape(16.dp),
+                                    )
+                                    .clickable { vm.applyEffectTemplate(tpl) }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = if (selected) AuroraColors.Cyan else Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (selected) AuroraColors.Cyan else Color(0x1FFFFFFF))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = tpl.badge,
+                                            color = if (selected) Color.Black else Color.White.copy(alpha = 0.78f),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = tpl.label,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = tpl.subtitle,
+                                    color = AuroraColors.TextSecondary,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 2,
+                                    lineHeight = 13.5.sp,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Real-Time Spatial 8D + Reverb + Tone Filter Engine Controls
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0x12FFFFFF))
+                    .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Ruang 8D, Reverb & Filter Real-Time", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("8D Spatial Audio (Rotasi 360°)", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Efek suara berputar melingkar kiri–kanan (terbaik pakai earphone)", color = AuroraColors.TextSecondary, fontSize = 11.sp)
+                    }
+                    Switch(checked = state.spatial8DEnabled, onCheckedChange = { vm.setSpatial8D(it) })
+                }
+                Text("Kedalaman Hall Reverb: ${(state.reverbWet * 100).roundToInt()}%", color = AuroraColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Slider(value = state.reverbWet, valueRange = 0f..0.85f, onValueChange = { vm.setReverbWet(it) })
+                Text("Tone Filter", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AudioToneFilterMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = state.toneFilterMode == mode,
+                            onClick = { vm.setToneFilterMode(mode) },
+                            label = { Text(mode.label, fontSize = 12.sp) },
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("5-Band Equalizer", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Spacer(Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(AudioEQPreset.entries) { preset ->
                     FilterChip(

@@ -2,14 +2,20 @@ package com.aurora.music
 
 import com.aurora.music.data.GuitarChordService
 import com.aurora.music.data.LrcParser
+import com.aurora.music.data.LyricsAndSpotifyService
 import com.aurora.music.data.MP4DurationNormalizer
 import com.aurora.music.data.YTMusicClient
+import com.aurora.music.model.AudioEffectTemplate
 import com.aurora.music.model.LiquidGlassConfig
+import com.aurora.music.model.LyricLine
+import com.aurora.music.model.PosterAspect
+import com.aurora.music.model.PosterTemplate
 import com.aurora.music.model.Track
 import com.aurora.music.model.formatDuration
 import com.aurora.music.player.SmartQueueCurator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -139,5 +145,34 @@ class AuroraUnitTests {
         assertEquals("4:07", formatDuration(247.0))
         assertEquals(247.0, YTMusicClient.parseDurationString("4:07"), 0.01)
         assertEquals(267_000_000L, YTMusicClient.parsePlayCountEstimate("267 jt pemutaran"))
+    }
+
+    @Test
+    fun v110AudioTemplatesLyricsAutoSyncAndAuvalysPosters() {
+        // 12 Auralys Audio Effect Templates
+        assertEquals(12, AudioEffectTemplate.entries.size)
+        assertTrue(AudioEffectTemplate.SPATIAL_8D.spatial8D)
+        assertTrue(AudioEffectTemplate.SLOWED_REVERB.reverbWet > 0.3f)
+        assertTrue(AudioEffectTemplate.SLOWED_REVERB.playbackRate < 0.9f)
+
+        // 12 Poster Templates starting with Auvalys Card + even MP4 aspect dimensions
+        assertEquals(12, PosterTemplate.entries.size)
+        assertEquals(PosterTemplate.AUVALYS_CARD, PosterTemplate.entries.first())
+        for (aspect in PosterAspect.entries) {
+            assertEquals(0, aspect.width % 2)
+            assertEquals(0, aspect.height % 2)
+        }
+
+        // Remix / slowed title cleaning & plain lyrics proportional auto-sync
+        assertEquals("bye", LyricsAndSpotifyService.cleanTrackTitle("bye (instrumental slowed)"))
+        val plain = LrcParser.plainLines("Baris satu\nBaris dua\nBaris tiga\nBaris empat", 200.0)
+        assertEquals(4, plain.size)
+        assertNotNull(plain.first().timeSeconds)
+        assertTrue((plain.last().timeSeconds ?: 0.0) > (plain.first().timeSeconds ?: 999.0))
+
+        // Slowed upload LRC timestamp scaling
+        val raw = listOf(LyricLine(0, 10.0, "A"), LyricLine(1, 100.0, "B"))
+        val scaled = LrcParser.scaleSyncedLines(raw, originalDuration = 180.0, targetDuration = 240.0)
+        assertEquals(133.33, scaled[1].timeSeconds ?: 0.0, 0.25)
     }
 }

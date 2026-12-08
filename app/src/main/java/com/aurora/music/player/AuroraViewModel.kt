@@ -24,7 +24,9 @@ import com.aurora.music.data.SpotifyPreviewResult
 import com.aurora.music.data.YTMusicAuthStore
 import com.aurora.music.data.YTMusicClient
 import com.aurora.music.model.AudioEQPreset
+import com.aurora.music.model.AudioEffectTemplate
 import com.aurora.music.model.AudioQuality
+import com.aurora.music.model.AudioToneFilterMode
 import com.aurora.music.model.CollectionDetail
 import com.aurora.music.model.HomeShelf
 import com.aurora.music.model.LiquidGlassConfig
@@ -72,6 +74,10 @@ data class AuroraUiState(
     val quality: AudioQuality = AudioQuality.HIGH,
     val eqPreset: AudioEQPreset = AudioEQPreset.FLAT,
     val eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val effectTemplate: AudioEffectTemplate = AudioEffectTemplate.ORIGINAL,
+    val spatial8DEnabled: Boolean = false,
+    val reverbWet: Float = 0f,
+    val toneFilterMode: AudioToneFilterMode = AudioToneFilterMode.OFF,
     val moodPreset: PlaybackMoodPreset = PlaybackMoodPreset.NORMAL,
     val playbackRate: Float = 1.0f,
     val pitchShiftWithSpeed: Boolean = false,
@@ -226,15 +232,17 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     private fun startProgressTicker() {
         viewModelScope.launch {
             while (isActive) {
-                delay(400)
                 val st = _uiState.value
-                if (!st.isSeeking && st.currentTrack != null) {
+                val tickMs = if (st.isPlaying) 100L else 350L
+                delay(tickMs)
+                val latest = _uiState.value
+                if (!latest.isSeeking && latest.currentTrack != null) {
                     val ct = (exoPlayer.currentPosition / 1000.0).coerceAtLeast(0.0)
-                    val dur = (exoPlayer.duration / 1000.0).takeIf { it > 0.0 } ?: st.durationSeconds
+                    val dur = (exoPlayer.duration / 1000.0).takeIf { it > 0.0 } ?: latest.durationSeconds
                     _uiState.update { it.copy(currentTimeSeconds = ct, durationSeconds = dur) }
 
                     // SponsorBlock auto-skip
-                    if (st.sponsorBlockEnabled && sponsorSegments.isNotEmpty()) {
+                    if (latest.sponsorBlockEnabled && sponsorSegments.isNotEmpty()) {
                         for (seg in sponsorSegments) {
                             val key = "${seg.startSeconds}-${seg.endSeconds}"
                             if (!skippedSegments.contains(key) && ct >= seg.startSeconds && ct < seg.endSeconds - 0.5) {
@@ -246,8 +254,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     // Listening streak accumulation
-                    if (st.isPlaying) {
-                        accumulateListening(st.currentTrack, 0.4)
+                    if (latest.isPlaying) {
+                        accumulateListening(latest.currentTrack, tickMs / 1000.0)
                     }
                 }
             }
@@ -423,7 +431,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     @OptIn(UnstableApi::class)
-    private fun loadAndStartTrack(track: Track, forceRefresh: Boolean) {
+    private fun loadAndStartTrack(track: Track, forceRefresh: Boolean, initialSeekMs: Long? = null) {
         val gen = ++playGeneration
         sponsorSegments = emptyList()
         skippedSegments.clear()
@@ -478,8 +486,13 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 applyPlaybackSpeedAndPitch()
+                if (initialSeekMs != null && initialSeekMs > 0L) {
+                    exoPlayer.seekTo(initialSeekMs)
+                }
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = true
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 if (gen == playGeneration) {
                     _uiState.update {
@@ -531,15 +544,43 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     fun commitSeek(targetSeconds: Double) {
         val dur = _uiState.value.durationSeconds.coerceAtLeast(1.0)
         val clamped = targetSeconds.coerceIn(0.0, (dur - 0.25).coerceAtLeast(0.0))
-        val shouldResume = seekResumePlaying || _uiState.value.isPlaying
+        val shouldResume = seekResumePlaying || _uiState.value.isPlaying || exoPlayer.playWhenReady
         seekResumePlaying = false
         _uiState.update { it.copy(isSeeking = false, currentTimeSeconds = clamped) }
         exoPlayer.seekTo((clamped * 1000.0).toLong())
         if (shouldResume) {
             exoPlayer.playWhenReady = true
-            exoPlayer.play()
+            if (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_BUFFERING) {
+                exoPlayer.play()
+            }
         }
         listenTogether.broadcastIfHost(_uiState.value.currentTrack, clamped, shouldResume)
+    }
+
+    fun cancelSeek() {
+        seekResumePlaying = false
+        _uiState.update { it.copy(isSeeking = false) }
+    }
+
+    /**
+     * Immediately jumps to [targetSeconds] and starts/resumes playback — used by
+     * interactive synced karaoke lyrics and chord lines.
+     */
+    fun seekAndPlay(targetSeconds: Double) {
+        val track = _uiState.value.currentTrack ?: return
+        val dur = _uiState.value.durationSeconds.coerceAtLeast(1.0)
+        val clamped = targetSeconds.coerceIn(0.0, (dur - 0.25).coerceAtLeast(0.0))
+        val targetMs = (clamped * 1000.0).toLong()
+        seekResumePlaying = false
+        _uiState.update { it.copy(isSeeking = false, currentTimeSeconds = clamped) }
+        if (exoPlayer.playbackState == Player.STATE_IDLE) {
+            loadAndStartTrack(track, forceRefresh = false, initialSeekMs = targetMs)
+            return
+        }
+        exoPlayer.seekTo(targetMs)
+        exoPlayer.playWhenReady = true
+        exoPlayer.play()
+        listenTogether.broadcastIfHost(track, clamped, true)
     }
 
     fun nextTrack(fromAutoAdvance: Boolean = false) {
@@ -698,6 +739,51 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 eq.setBandLevel(i.toShort(), millibels)
             }
         }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun applyEffectTemplate(template: AudioEffectTemplate) {
+        applyEqBands(template.bandsDb)
+        AuroraPlayerHolder.spatialProcessor.updateDSP(
+            spatial8D = template.spatial8D,
+            reverb = template.reverbWet,
+            toneFilter = template.toneFilter,
+        )
+        _uiState.update {
+            it.copy(
+                effectTemplate = template,
+                eqPreset = template.eqPreset,
+                eqBandsDb = template.bandsDb,
+                playbackRate = template.playbackRate,
+                pitchShiftWithSpeed = template.pitchShift,
+                spatial8DEnabled = template.spatial8D,
+                reverbWet = template.reverbWet,
+                toneFilterMode = template.toneFilter,
+            )
+        }
+        applyPlaybackSpeedAndPitch()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun setSpatial8D(enabled: Boolean) {
+        val st = _uiState.value
+        AuroraPlayerHolder.spatialProcessor.updateDSP(enabled, st.reverbWet, st.toneFilterMode)
+        _uiState.update { it.copy(spatial8DEnabled = enabled) }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun setReverbWet(wet: Float) {
+        val clamped = wet.coerceIn(0f, 0.85f)
+        val st = _uiState.value
+        AuroraPlayerHolder.spatialProcessor.updateDSP(st.spatial8DEnabled, clamped, st.toneFilterMode)
+        _uiState.update { it.copy(reverbWet = clamped) }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun setToneFilterMode(mode: AudioToneFilterMode) {
+        val st = _uiState.value
+        AuroraPlayerHolder.spatialProcessor.updateDSP(st.spatial8DEnabled, st.reverbWet, mode)
+        _uiState.update { it.copy(toneFilterMode = mode) }
     }
 
     fun setMoodPreset(mood: PlaybackMoodPreset) {

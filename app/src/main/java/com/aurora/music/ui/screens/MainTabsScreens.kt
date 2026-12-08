@@ -140,6 +140,7 @@ fun HomeScreen(
                 AuroraTrackRow(
                     track = track,
                     isCurrent = state.currentTrack?.id == track.id,
+                    isPlaying = state.isPlaying,
                     isLiked = likedIds.contains(track.id),
                     isOffline = offlineIds.contains(track.id),
                     isDownloading = state.downloadingIds.contains(track.id),
@@ -171,7 +172,7 @@ fun HomeScreen(
             ) {
                 Column {
                     Text(greetingText(), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Aurora v1.0.1 • YouTube Music Ad-Free", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+                    Text("Aurora v1.1.0 • YouTube Music Ad-Free", color = AuroraColors.TextSecondary, fontSize = 12.sp)
                 }
                 IconButton(onClick = { vm.refreshHomeAndAccount() }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Segarkan", tint = AuroraColors.Cyan)
@@ -301,6 +302,7 @@ fun HomeScreen(
                             AuroraTrackRow(
                                 track = track,
                                 isCurrent = state.currentTrack?.id == track.id,
+                    isPlaying = state.isPlaying,
                                 isLiked = likedIds.contains(track.id),
                                 isOffline = offlineIds.contains(track.id),
                                 isDownloading = state.downloadingIds.contains(track.id),
@@ -441,6 +443,7 @@ fun LibraryScreen(
                 AuroraTrackRow(
                     track = track,
                     isCurrent = state.currentTrack?.id == track.id,
+                    isPlaying = state.isPlaying,
                     isLiked = true,
                     isOffline = offlineIds.contains(track.id),
                     isDownloading = state.downloadingIds.contains(track.id),
@@ -497,6 +500,7 @@ fun LibraryScreen(
                         AuroraTrackRow(
                             track = rec.track,
                             isCurrent = state.currentTrack?.id == rec.track.id,
+                    isPlaying = state.isPlaying,
                             isLiked = likedIds.contains(rec.track.id),
                             isOffline = true,
                             isDownloading = false,
@@ -535,7 +539,7 @@ fun ProfileHubScreen(
     ) {
         item {
             Text("Kamu", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-            Text("Aurora Android v1.0.1 • Rilis Terpadu", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+            Text("Aurora Android v1.1.0 • Rilis Terpadu", color = AuroraColors.TextSecondary, fontSize = 12.sp)
         }
 
         // YouTube Music Account card
@@ -608,6 +612,7 @@ fun ProfileHubScreen(
             AuroraTrackRow(
                 track = entry.track,
                 isCurrent = state.currentTrack?.id == entry.track.id,
+                isPlaying = state.isPlaying,
                 isLiked = likedIds.contains(entry.track.id),
                 isOffline = offlineIds.contains(entry.track.id),
                 isDownloading = state.downloadingIds.contains(entry.track.id),

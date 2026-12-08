@@ -1,9 +1,20 @@
 package com.aurora.music.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +37,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +59,49 @@ import com.aurora.music.model.formatDuration
 import com.aurora.music.ui.theme.AuroraColors
 
 @Composable
+fun AuroraPlayingBars(isPlaying: Boolean = true, modifier: Modifier = Modifier) {
+    val heights = if (isPlaying) {
+        val infinite = rememberInfiniteTransition(label = "eqBars")
+        val b1 by infinite.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "b1",
+        )
+        val b2 by infinite.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 0.25f,
+            animationSpec = infiniteRepeatable(tween(360, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "b2",
+        )
+        val b3 by infinite.animateFloat(
+            initialValue = 0.40f,
+            targetValue = 0.95f,
+            animationSpec = infiniteRepeatable(tween(480, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "b3",
+        )
+        listOf(b1, b2, b3)
+    } else {
+        listOf(0.32f, 0.50f, 0.32f)
+    }
+    Row(
+        modifier = modifier.height(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        heights.forEach { frac ->
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height((14f * frac).dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(AuroraColors.Cyan),
+            )
+        }
+    }
+}
+
+@Composable
 fun AuroraTrackRow(
     track: Track,
     isCurrent: Boolean,
@@ -55,10 +112,23 @@ fun AuroraTrackRow(
     onToggleLike: () -> Unit,
     onDownload: () -> Unit,
     onOpenPoster: () -> Unit,
+    isPlaying: Boolean = true,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "rowScale",
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(16.dp))
             .background(if (isCurrent) Color(0x1FFFFFFF) else Color.Transparent)
             .border(
@@ -66,20 +136,33 @@ fun AuroraTrackRow(
                 if (isCurrent) AuroraColors.Cyan.copy(alpha = 0.35f) else Color.Transparent,
                 RoundedCornerShape(16.dp),
             )
-            .clickable(onClick = onPlay)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onPlay)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        AsyncImage(
-            model = track.upgradedArtworkUrl(),
-            contentDescription = track.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(AuroraColors.Elevated),
-        )
+        Box(modifier = Modifier.size(48.dp)) {
+            AsyncImage(
+                model = track.upgradedArtworkUrl(),
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AuroraColors.Elevated),
+            )
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x99000000)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AuroraPlayingBars(isPlaying = isPlaying)
+                }
+            }
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
@@ -146,13 +229,25 @@ fun AuroraCollectionCard(
     item: MusicCollectionItem,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "cardScale",
+    )
+
     Column(
         modifier = Modifier
             .width(152.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0x0DFFFFFF))
             .border(1.dp, Color(0x16FFFFFF), RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(10.dp),
     ) {
         AsyncImage(
@@ -207,14 +302,12 @@ fun GuitarFretboardDiagram(chordSymbol: String, modifier: Modifier = Modifier) {
             val gridW = size.width - padX * 2
             val gridH = size.height - padTop - 8.dp.toPx()
 
-            // Nut
             drawLine(
                 color = Color.White,
                 start = Offset(padX, padTop),
                 end = Offset(padX + gridW, padTop),
                 strokeWidth = 3.dp.toPx(),
             )
-            // 5 frets
             for (f in 1..5) {
                 val y = padTop + (f * gridH / 5f)
                 drawLine(
@@ -224,7 +317,6 @@ fun GuitarFretboardDiagram(chordSymbol: String, modifier: Modifier = Modifier) {
                     strokeWidth = 1.dp.toPx(),
                 )
             }
-            // 6 strings
             for (s in 0 until 6) {
                 val x = padX + (s * gridW / 5f)
                 drawLine(

@@ -6,7 +6,10 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -31,25 +34,43 @@ class AuroraPlaybackService : MediaSessionService() {
     }
 }
 
+@OptIn(UnstableApi::class)
 object AuroraPlayerHolder {
     @Volatile
     private var exoPlayer: ExoPlayer? = null
 
-    @OptIn(UnstableApi::class)
+    val spatialProcessor: AuroraSpatialAudioProcessor = AuroraSpatialAudioProcessor()
+
     fun getOrCreatePlayer(context: Context): ExoPlayer {
         return exoPlayer ?: synchronized(this) {
-            exoPlayer ?: ExoPlayer.Builder(context.applicationContext)
-                .setLooper(Looper.getMainLooper())
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .build(),
-                    true,
-                )
-                .setHandleAudioBecomingNoisy(true)
-                .build()
-                .also { exoPlayer = it }
+            exoPlayer ?: run {
+                val appCtx = context.applicationContext
+                val renderersFactory = object : DefaultRenderersFactory(appCtx) {
+                    override fun buildAudioSink(
+                        context: Context,
+                        enableFloatOutput: Boolean,
+                        enableAudioTrackPlaybackParams: Boolean,
+                    ): AudioSink {
+                        return DefaultAudioSink.Builder(context)
+                            .setEnableFloatOutput(false)
+                            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                            .setAudioProcessors(arrayOf(spatialProcessor))
+                            .build()
+                    }
+                }
+                ExoPlayer.Builder(appCtx, renderersFactory)
+                    .setLooper(Looper.getMainLooper())
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                            .build(),
+                        true,
+                    )
+                    .setHandleAudioBecomingNoisy(true)
+                    .build()
+                    .also { exoPlayer = it }
+            }
         }
     }
 }

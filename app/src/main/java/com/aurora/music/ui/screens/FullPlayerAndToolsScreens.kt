@@ -245,7 +245,7 @@ private fun AuroraLivingScrubber(
             contentAlignment = Alignment.CenterStart,
         ) {
             // Floating timestamp bubble while dragging
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = isDragging,
                 enter = fadeIn() + scaleIn(initialScale = 0.85f),
                 exit = fadeOut() + scaleOut(targetScale = 0.85f),
@@ -613,7 +613,7 @@ fun FullPlayerScreen(
                         )
 
                         // Double-tap pink heart burst overlay
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = showHeartBurst,
                             enter = scaleIn(
                                 initialScale = 0.35f,

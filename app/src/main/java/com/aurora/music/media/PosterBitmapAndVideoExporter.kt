@@ -1197,30 +1197,40 @@ object PosterBitmapAndVideoExporter {
                 }
             }
 
-            // Render smooth 3-second cyclic floating motion at 24fps (72 frames per wave loop)
-            val loopFrames = 72
-            for (frame in 0 until totalFrames) {
-                kotlin.coroutines.coroutineContext.ensureActive()
-                val phase = (frame % loopFrames).toFloat() / loopFrames.toFloat()
-                val frameBmp = DepthPosterRenderer.renderDepthCollageBitmap(
-                    scene = scene,
-                    aspect = aspect,
-                    customPhoto = customPhoto,
-                    subjectCutout = subjectCutout,
-                    artworksByTrackId = artworksByTrackId,
-                    targetWidth = width,
-                    targetHeight = height,
-                    animationPhase = phase,
-                )
-                val surfaceCanvas = surface.lockHardwareCanvas()
-                try {
-                    surfaceCanvas.drawColor(Color.BLACK)
-                    surfaceCanvas.drawBitmap(frameBmp, 0f, 0f, null)
-                } finally {
-                    surface.unlockCanvasAndPost(surfaceCanvas)
-                    frameBmp.recycle()
+            // Pre-render flat 420×664 Spotify Liquid Glass cards ONCE for 5x faster 24fps export!
+            val (wmBmp, iconBmp) = DepthPosterRenderer.loadBrandAssets(context)
+            val preRenderedCards = DepthPosterRenderer.prepareFlatCards(scene, artworksByTrackId, iconBmp)
+            try {
+                // Render smooth 3-second cyclic Spatial 3D Live Photo parallax motion at 24fps (72 frames per wave loop)
+                val loopFrames = 72
+                for (frame in 0 until totalFrames) {
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                    val phase = (frame % loopFrames).toFloat() / loopFrames.toFloat()
+                    val frameBmp = DepthPosterRenderer.renderDepthCollageBitmap(
+                        scene = scene,
+                        aspect = aspect,
+                        customPhoto = customPhoto,
+                        subjectCutout = subjectCutout,
+                        artworksByTrackId = artworksByTrackId,
+                        targetWidth = width,
+                        targetHeight = height,
+                        animationPhase = phase,
+                        watermarkBitmap = wmBmp,
+                        cardIconBitmap = iconBmp,
+                        preRenderedCards = preRenderedCards,
+                    )
+                    val surfaceCanvas = surface.lockHardwareCanvas()
+                    try {
+                        surfaceCanvas.drawColor(Color.BLACK)
+                        surfaceCanvas.drawBitmap(frameBmp, 0f, 0f, null)
+                    } finally {
+                        surface.unlockCanvasAndPost(surfaceCanvas)
+                        frameBmp.recycle()
+                    }
+                    drainEncoder(endOfStream = false)
                 }
-                drainEncoder(endOfStream = false)
+            } finally {
+                preRenderedCards.values.forEach { runCatching { it.recycle() } }
             }
             drainEncoder(endOfStream = true)
 

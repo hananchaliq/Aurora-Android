@@ -13,8 +13,8 @@ android {
         applicationId = "com.aurora.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 120
-        versionName = "1.2.0"
+        versionCode = 121
+        versionName = "1.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -44,6 +44,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
@@ -87,8 +91,11 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
-    // On-device AI Subject Segmentation for Viral 3D Depth Pop-Out Poster Studio
+    // On-device AI Subject Segmentation (Tier 1: Play Services Any-Subject + ModuleInstall, Tier 2: Bundled Offline Portrait)
+    implementation("com.google.android.gms:play-services-base:18.5.0")
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // Unit Testing
     testImplementation("junit:junit:4.13.2")

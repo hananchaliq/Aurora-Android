@@ -261,18 +261,18 @@ enum class DepthLayoutPreset(val label: String) {
     VIRAL_3D("Viral 3D"),
     DIAGONAL("Diagonal"),
     CROWN_ARC("Crown Arc"),
-    DUAL_SIDE("Dual Side"),
+    DUAL_SIDE("Sisi Kiri-Kanan"),
 }
 
 data class DepthPosterCardItem(
     val id: String,
     val track: Track,
-    val x: Float,          // normalized 0.14..0.86
-    val y: Float,          // normalized 0.14..0.86
+    val x: Float,          // normalized 0.06..0.94
+    val y: Float,          // normalized 0.08..0.94
     val scale: Float = 1.0f,
     val rotateZ: Float = 0f,
-    val tiltX: Float = 10f,
-    val tiltY: Float = -14f,
+    val tiltX: Float = 7f,
+    val tiltY: Float = 0f,
     val progress: Float = 0.44f,
     val liked: Boolean = true,
 )
@@ -288,96 +288,141 @@ data class DepthEmojiSticker(
 )
 
 data class DepthPosterScene(
-    val layoutPreset: DepthLayoutPreset = DepthLayoutPreset.VIRAL_3D,
+    val layoutPreset: DepthLayoutPreset = DepthLayoutPreset.CROWN_ARC,
     val cards: List<DepthPosterCardItem> = emptyList(),
     val stickers: List<DepthEmojiSticker> = emptyList(),
-    val liquidIntensity: Float = 0.85f,
-    val glintStrength: Float = 0.90f,
-    val subjectShadow: Float = 0.78f,
+    val cardTheme: PosterCardTheme = PosterCardTheme.AUTO,
+    val bgBlur: Float = 0f,
+    val liquidIntensity: Float = 0.80f,
+    val glintStrength: Float = 0.92f,
+    val subjectShadow: Float = 0.74f,
     val depthCutoutEnabled: Boolean = true,
     val showWatermark: Boolean = true,
 ) {
     companion object {
+        /**
+         * Exact 1:1 port of iOS `DepthCardItem.buildDefaults`:
+         * Balanced 1–5 card 3D compositions keeping generous TOP-CENTER breathing room
+         * for the glossy transparent+fog Aurora app icon watermark!
+         */
         fun defaultCardsForTracks(
             tracks: List<Track>,
-            preset: DepthLayoutPreset = DepthLayoutPreset.VIRAL_3D,
+            preset: DepthLayoutPreset = DepthLayoutPreset.CROWN_ARC,
         ): List<DepthPosterCardItem> {
             val limited = tracks.take(5)
             val n = limited.size
             if (n == 0) return emptyList()
 
-            data class Slot(val x: Float, val y: Float, val scale: Float, val rz: Float, val tx: Float, val ty: Float)
+            data class Slot(val x: Float, val y: Float, val scale: Float, val tx: Float, val ty: Float, val rz: Float)
 
             val slots: List<Slot> = when (preset) {
                 DepthLayoutPreset.VIRAL_3D -> when (n) {
-                    1 -> listOf(Slot(0.50f, 0.34f, 1.18f, -4f, 10f, 14f))
+                    1 -> listOf(Slot(0.50f, 0.48f, 1.12f, 4f, -10f, -4f))
                     2 -> listOf(
-                        Slot(0.27f, 0.32f, 1.04f, -6f, 10f, 18f),
-                        Slot(0.73f, 0.64f, 1.04f, 6f, 10f, -18f),
+                        Slot(0.24f, 0.38f, 0.98f, 5f, 16f, -7.5f),
+                        Slot(0.76f, 0.36f, 0.98f, 4f, -16f, 7f),
                     )
                     3 -> listOf(
-                        Slot(0.25f, 0.28f, 0.96f, -5f, 10f, 18f),
-                        Slot(0.75f, 0.25f, 0.96f, 5f, 10f, -18f),
-                        Slot(0.50f, 0.70f, 0.98f, -2f, 12f, 10f),
+                        Slot(0.23f, 0.37f, 0.94f, 4f, 16f, -7f),
+                        Slot(0.77f, 0.34f, 0.96f, 5f, -16f, 6.5f),
+                        Slot(0.24f, 0.75f, 0.92f, -4f, 14f, -8.5f),
                     )
                     4 -> listOf(
-                        Slot(0.25f, 0.30f, 0.92f, -4f, 10f, 18f),
-                        Slot(0.76f, 0.27f, 0.92f, 5f, 10f, -18f),
-                        Slot(0.24f, 0.66f, 0.92f, 4f, -10f, 16f),
-                        Slot(0.77f, 0.64f, 0.92f, -4f, -10f, -16f),
+                        Slot(0.23f, 0.34f, 0.90f, 5f, 16f, -7.5f),
+                        Slot(0.77f, 0.32f, 0.90f, 5f, -16f, 7f),
+                        Slot(0.22f, 0.73f, 0.88f, -4f, 15f, -6.5f),
+                        Slot(0.78f, 0.72f, 0.88f, -4f, -15f, 6.5f),
                     )
                     else -> listOf(
-                        Slot(0.23f, 0.25f, 0.84f, -5f, 10f, 18f),
-                        Slot(0.77f, 0.23f, 0.84f, 5f, 10f, -18f),
-                        Slot(0.50f, 0.19f, 0.80f, 0f, 12f, 0f),
-                        Slot(0.24f, 0.66f, 0.84f, 4f, -10f, 16f),
-                        Slot(0.76f, 0.65f, 0.84f, -4f, -10f, -16f),
+                        Slot(0.50f, 0.27f, 0.78f, 8f, 0f, 0f),
+                        Slot(0.20f, 0.42f, 0.84f, 4f, 18f, -8.5f),
+                        Slot(0.80f, 0.40f, 0.84f, 4f, -18f, 8f),
+                        Slot(0.21f, 0.76f, 0.84f, -4f, 16f, -7f),
+                        Slot(0.79f, 0.75f, 0.84f, -4f, -16f, 7f),
                     )
                 }
 
-                DepthLayoutPreset.DIAGONAL -> limited.indices.map { i ->
-                    val frac = if (n == 1) 0.5f else i.toFloat() / (n - 1).toFloat()
-                    Slot(
-                        x = 0.24f + frac * 0.52f,
-                        y = 0.23f + frac * 0.50f,
-                        scale = (1.08f - n * 0.05f).coerceIn(0.80f, 1.08f),
-                        rz = -7f + frac * 14f,
-                        tx = 9f,
-                        ty = 16f - frac * 32f,
+                DepthLayoutPreset.DIAGONAL -> when (n) {
+                    1 -> listOf(Slot(0.50f, 0.48f, 1.10f, 6f, 12f, -6f))
+                    2 -> listOf(
+                        Slot(0.27f, 0.34f, 0.96f, 6f, 15f, -9f),
+                        Slot(0.73f, 0.68f, 0.96f, -5f, -15f, 8f),
+                    )
+                    3 -> listOf(
+                        Slot(0.24f, 0.30f, 0.90f, 6f, 16f, -10f),
+                        Slot(0.76f, 0.50f, 0.92f, 2f, -16f, 8f),
+                        Slot(0.25f, 0.76f, 0.90f, -6f, 15f, -8f),
+                    )
+                    4 -> listOf(
+                        Slot(0.23f, 0.28f, 0.86f, 6f, 17f, -11f),
+                        Slot(0.76f, 0.41f, 0.86f, 4f, -17f, 9f),
+                        Slot(0.24f, 0.63f, 0.86f, -3f, 16f, -9f),
+                        Slot(0.77f, 0.78f, 0.85f, -6f, -16f, 10f),
+                    )
+                    else -> listOf(
+                        Slot(0.22f, 0.27f, 0.78f, 7f, 17f, -11f),
+                        Slot(0.77f, 0.35f, 0.80f, 5f, -17f, 9f),
+                        Slot(0.22f, 0.53f, 0.80f, 0f, 16f, -7f),
+                        Slot(0.78f, 0.64f, 0.80f, -3f, -16f, 8f),
+                        Slot(0.26f, 0.82f, 0.78f, -6f, 15f, -10f),
                     )
                 }
 
-                DepthLayoutPreset.CROWN_ARC -> limited.indices.map { i ->
-                    val frac = if (n == 1) 0.5f else i.toFloat() / (n - 1).toFloat()
-                    val centered = (frac - 0.5f) * 2f // -1..1
-                    Slot(
-                        x = 0.50f + centered * 0.30f,
-                        y = 0.22f + centered * centered * 0.24f,
-                        scale = (1.02f - n * 0.04f).coerceIn(0.78f, 1.02f),
-                        rz = centered * 11f,
-                        tx = 11f,
-                        ty = -centered * 20f,
+                DepthLayoutPreset.CROWN_ARC -> when (n) {
+                    1 -> listOf(Slot(0.50f, 0.36f, 1.06f, 8f, 0f, 0f))
+                    2 -> listOf(
+                        Slot(0.25f, 0.36f, 0.96f, 6f, 16f, -11f),
+                        Slot(0.75f, 0.36f, 0.96f, 6f, -16f, 11f),
+                    )
+                    3 -> listOf(
+                        Slot(0.235f, 0.63f, 0.92f, 4f, 18f, -11f),
+                        Slot(0.50f, 0.35f, 0.94f, 7f, 0f, 0f),
+                        Slot(0.765f, 0.64f, 0.92f, 4f, -18f, 11f),
+                    )
+                    4 -> listOf(
+                        Slot(0.22f, 0.52f, 0.82f, 4f, 19f, -14f),
+                        Slot(0.37f, 0.31f, 0.82f, 7f, 10f, -6f),
+                        Slot(0.63f, 0.31f, 0.82f, 7f, -10f, 6f),
+                        Slot(0.78f, 0.52f, 0.82f, 4f, -19f, 14f),
+                    )
+                    else -> listOf(
+                        Slot(0.215f, 0.57f, 0.76f, 3f, 20f, -15f),
+                        Slot(0.31f, 0.34f, 0.78f, 6f, 12f, -9f),
+                        Slot(0.50f, 0.28f, 0.78f, 8f, 0f, 0f),
+                        Slot(0.69f, 0.34f, 0.78f, 6f, -12f, 9f),
+                        Slot(0.785f, 0.57f, 0.76f, 3f, -20f, 15f),
                     )
                 }
 
-                DepthLayoutPreset.DUAL_SIDE -> limited.indices.map { i ->
-                    val isLeft = i % 2 == 0
-                    val row = i / 2
-                    val rows = (n + 1) / 2
-                    val yFrac = if (rows <= 1) 0.45f else 0.24f + (row.toFloat() / (rows - 1).toFloat()) * 0.46f
-                    Slot(
-                        x = if (isLeft) 0.24f else 0.76f,
-                        y = yFrac,
-                        scale = (1.02f - n * 0.04f).coerceIn(0.80f, 1.02f),
-                        rz = if (isLeft) -4f else 4f,
-                        tx = 9f,
-                        ty = if (isLeft) 18f else -18f,
+                DepthLayoutPreset.DUAL_SIDE -> when (n) {
+                    1 -> listOf(Slot(0.73f, 0.48f, 1.04f, 4f, -16f, 6f))
+                    2 -> listOf(
+                        Slot(0.22f, 0.50f, 0.98f, 2f, 18f, -6f),
+                        Slot(0.78f, 0.50f, 0.98f, 2f, -18f, 6f),
+                    )
+                    3 -> listOf(
+                        Slot(0.21f, 0.36f, 0.90f, 4f, 18f, -6f),
+                        Slot(0.21f, 0.72f, 0.90f, -4f, 17f, -4f),
+                        Slot(0.79f, 0.52f, 0.94f, 2f, -18f, 6f),
+                    )
+                    4 -> listOf(
+                        Slot(0.21f, 0.35f, 0.86f, 4f, 18f, -5f),
+                        Slot(0.21f, 0.72f, 0.86f, -4f, 17f, -4f),
+                        Slot(0.79f, 0.35f, 0.86f, 4f, -18f, 5f),
+                        Slot(0.79f, 0.72f, 0.86f, -4f, -17f, 4f),
+                    )
+                    else -> listOf(
+                        Slot(0.20f, 0.30f, 0.78f, 5f, 18f, -6f),
+                        Slot(0.20f, 0.57f, 0.78f, 0f, 18f, -4f),
+                        Slot(0.20f, 0.83f, 0.76f, -5f, 17f, -5f),
+                        Slot(0.80f, 0.39f, 0.84f, 4f, -18f, 6f),
+                        Slot(0.80f, 0.72f, 0.84f, -4f, -18f, 5f),
                     )
                 }
             }
 
             return limited.mapIndexed { idx, track ->
-                val s = slots[idx]
+                val s = slots[idx.coerceAtMost(slots.lastIndex)]
                 DepthPosterCardItem(
                     id = "${track.id}_$idx",
                     track = track,
@@ -387,8 +432,8 @@ data class DepthPosterScene(
                     rotateZ = s.rz,
                     tiltX = s.tx,
                     tiltY = s.ty,
-                    progress = (0.28f + idx * 0.14f).coerceIn(0.18f, 0.82f),
-                    liked = idx % 2 == 0,
+                    progress = (0.28f + ((idx * 17) % 45) / 100f).coerceIn(0.18f, 0.82f),
+                    liked = idx % 2 == 1,
                 )
             }
         }

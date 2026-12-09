@@ -3,14 +3,16 @@ package com.aurora.music.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,8 +23,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,29 +34,34 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,15 +71,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -78,179 +96,143 @@ import com.aurora.music.media.DepthPosterRenderer
 import com.aurora.music.media.PosterBitmapAndVideoExporter
 import com.aurora.music.model.DepthEmojiSticker
 import com.aurora.music.model.DepthLayoutPreset
+import com.aurora.music.model.DepthPosterCardItem
 import com.aurora.music.model.DepthPosterScene
 import com.aurora.music.model.PosterAspect
-import com.aurora.music.model.PosterTemplate
+import com.aurora.music.model.PosterCardTheme
 import com.aurora.music.model.Track
 import com.aurora.music.model.formatDuration
 import com.aurora.music.player.AuroraViewModel
 import com.aurora.music.ui.theme.AuroraColors
+import com.aurora.music.ui.theme.AuroraHairlineDivider
+import com.aurora.music.ui.theme.AuroraSlider
+import com.aurora.music.ui.theme.AuroraSwitch
+import com.aurora.music.ui.theme.auroraTactileClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URL
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private val CURATED_STICKERS = listOf(
-    "✨", "🎧", "🔥", "💿", "🖤", "⚡", "🌙", "🦋", "❤️‍🔥", "⭐", "🎵", "🫧", "🤍", "💫",
+private val CURATED_EMOJIS = listOf(
+    "✨", "🔥", "🖤", "🎧", "💿",
+    "🌙", "⚡", "🪽", "🦋", "💫",
+    "🥀", "🎶", "👑", "💎", "🤍",
 )
 
+private enum class StudioTab(val title: String) {
+    PHOTO_SONGS("Foto & Lagu"),
+    TILT_LIQUID("3D & Liquid"),
+    EMOJI_RATIO("Emoji & Rasio"),
+}
+
+private enum class MotionExportMode(val label: String) {
+    LIVE_PHOTO("Live Photo 3D"),
+    VIDEO_MUSIC("Video + Musik"),
+}
+
+/**
+ * Exact 1:1 Android Port of iOS `LyricStoryCardSheet.swift` (Flagship 3D Depth AI Poster Studio):
+ * - Clean iOS top bar ("Tutup" | "Poster 3D & Story Studio" | "✨ 1080×1920")
+ * - Interactive 3D Poster Canvas Stage with grab-point-preserving drag, dashed selection ring, Live preview, AI status pill
+ * - Clean 3-tab capsule deck (`Foto & Lagu (N)` | `3D & Liquid` | `Emoji & Rasio`) — ZERO legacy templates, ZERO M3 slop
+ * - Pinned bottom dual export bar (`Simpan PNG 1080p` | `Unduh Live Photo 3D` / `Unduh Video MP4`)
+ */
 @Composable
 fun DepthPosterStudioContent(
     initialTrack: Track,
     vm: AuroraViewModel,
-    selectedTemplate: PosterTemplate,
-    onSelectTemplate: (PosterTemplate) -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val uiState by vm.uiState.collectAsState()
 
-    val candidatePool = remember(initialTrack, uiState.queue, uiState.history, uiState.likedTracks, uiState.homeShelves) {
-        (listOf(initialTrack) + uiState.queue + uiState.history.map { it.track } + uiState.likedTracks + uiState.homeShelves.flatMap { it.tracks })
-            .distinctBy { it.id }
-            .take(30)
+    val (watermarkBitmap, cardIconBitmap) = remember(context) {
+        DepthPosterRenderer.loadBrandAssets(context)
     }
 
+    var activeTab by remember { mutableStateOf(StudioTab.PHOTO_SONGS) }
     var aspect by remember { mutableStateOf(PosterAspect.STORY_9X16) }
+    var motionMode by remember { mutableStateOf(MotionExportMode.LIVE_PHOTO) }
     var scene by remember(initialTrack.id) {
-        val initialTracks = candidatePool.take(4).ifEmpty { listOf(initialTrack) }
+        val seedTracks = buildList {
+            add(initialTrack)
+            val seen = hashSetOf(initialTrack.id)
+            for (cand in (uiState.queue + uiState.likedTracks + uiState.history.map { it.track })) {
+                if (seen.add(cand.id)) {
+                    add(cand)
+                    if (size >= 3) break
+                }
+            }
+        }
         mutableStateOf(
             DepthPosterScene(
-                layoutPreset = DepthLayoutPreset.VIRAL_3D,
-                cards = DepthPosterScene.defaultCardsForTracks(initialTracks, DepthLayoutPreset.VIRAL_3D),
+                layoutPreset = DepthLayoutPreset.CROWN_ARC,
+                cards = DepthPosterScene.defaultCardsForTracks(seedTracks, DepthLayoutPreset.CROWN_ARC),
             ),
         )
     }
-    var selectedCardId by remember(initialTrack.id) { mutableStateOf(scene.cards.firstOrNull()?.id) }
+
+    var selectedCardId by remember { mutableStateOf<String?>(null) }
     var selectedStickerId by remember { mutableStateOf<String?>(null) }
 
     var customPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var subjectCutout by remember { mutableStateOf<Bitmap?>(null) }
     var isSegmenting by remember { mutableStateOf(false) }
-    var segmentStatus by remember { mutableStateOf("Unggah foto untuk aktifkan AI Subjek Timbul") }
-
-    val artworksByTrackId = remember { mutableStateMapOf<String, Bitmap>() }
-    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
-
-    var isLivePreview by remember { mutableStateOf(false) }
-    var segmentationJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var aiStatusDetail by remember { mutableStateOf<String?>(null) }
 
     var songSearchQuery by remember { mutableStateOf("") }
     var songSearchResults by remember { mutableStateOf<List<Track>>(emptyList()) }
     var isSearchingSongs by remember { mutableStateOf(false) }
 
+    var liveMotionPreview by remember { mutableStateOf(false) }
+    var livePhase by remember { mutableFloatStateOf(0f) }
+
     var clipStart by remember { mutableFloatStateOf(0f) }
     var clipDuration by remember { mutableFloatStateOf(6f) }
-    var includeLiveMusic by remember { mutableStateOf(true) }
-    var statusMsg by remember { mutableStateOf<String?>(null) }
     var isExporting by remember { mutableStateOf(false) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
+    var errorNotice by remember { mutableStateOf<String?>(null) }
 
-    val latestScene by rememberUpdatedState(scene)
-    val latestCanvasSize by rememberUpdatedState(canvasSize)
+    val artworksByTrackId = remember { mutableStateMapOf<String, Bitmap>() }
+    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var canvasWidthPx by remember { mutableIntStateOf(1) }
+    var canvasHeightPx by remember { mutableIntStateOf(1) }
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            segmentationJob?.cancel()
-            segmentationJob = scope.launch {
-                isSegmenting = true
-                segmentStatus = "Memindai objek utama (ML Kit AI)..."
-                val decoded = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                        var sample = 1
-                        while (bounds.outWidth / sample > 1440 || bounds.outHeight / sample > 1440) {
-                            sample *= 2
-                        }
-                        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-                    }.getOrNull()
-                }
-                if (decoded != null) {
-                    customPhoto = decoded
-                    subjectCutout = null
-                    val cutout = DepthPosterRenderer.segmentForegroundSubject(decoded)
-                    subjectCutout = cutout
-                    segmentStatus = if (cutout != null) {
-                        "AI Subjek Timbul aktif — objek tampil di depan kartu!"
-                    } else {
-                        "Foto dimuat (model AI Play Services akan aktif saat tersedia)"
-                    }
-                } else {
-                    segmentStatus = "Gagal memuat foto terpilih."
-                }
-                isSegmenting = false
-            }
-        }
-    }
-
-    // Load cover artworks for all active 1–5 cards
+    // Preload high-res square artwork for all selected cards
     LaunchedEffect(scene.cards.map { it.track.id }) {
-        val missing = scene.cards.map { it.track }.filter { !artworksByTrackId.containsKey(it.id) }.distinctBy { it.id }
-        for (t in missing) {
+        val missing = scene.cards.map { it.track }.distinctBy { it.id }.filter { !artworksByTrackId.containsKey(it.id) }
+        missing.forEach { t ->
             val bmp = withContext(Dispatchers.IO) {
                 runCatching {
-                    val req = okhttp3.Request.Builder().url(t.upgradedArtworkUrl()).build()
-                    vm.ytClient.httpClient.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) resp.body?.byteStream()?.let(BitmapFactory::decodeStream) else null
-                    }
+                    URL(t.upgradedArtworkUrl()).openStream().use { BitmapFactory.decodeStream(it) }
                 }.getOrNull()
             }
-            if (bmp != null) {
-                artworksByTrackId[t.id] = bmp
-            }
+            if (bmp != null) artworksByTrackId[t.id] = bmp
         }
     }
 
-    // Sequential preview renderer: renders crisp 640px static frames or smooth non-thrashing Live Motion loop
-    LaunchedEffect(scene, aspect, customPhoto, subjectCutout, artworksByTrackId.size, isLivePreview) {
-        val previewW = 640
-        val previewH = (previewW.toFloat() * aspect.height / aspect.width.coerceAtLeast(1)).roundToInt()
-        val artworkSnapshot = artworksByTrackId.toMap()
-        if (!isLivePreview) {
-            delay(28L)
-            previewBitmap = withContext(Dispatchers.Default) {
-                DepthPosterRenderer.renderDepthCollageBitmap(
-                    scene = scene,
-                    aspect = aspect,
-                    customPhoto = customPhoto,
-                    subjectCutout = subjectCutout,
-                    artworksByTrackId = artworkSnapshot,
-                    targetWidth = previewW,
-                    targetHeight = previewH,
-                    animationPhase = null,
-                )
-            }
+    // Live Photo Spatial 3D parallax preview ticker (24fps)
+    LaunchedEffect(liveMotionPreview) {
+        if (!liveMotionPreview) {
+            livePhase = 0f
             return@LaunchedEffect
         }
-        var phase = 0f
-        while (isActive && isLivePreview) {
-            val t0 = System.currentTimeMillis()
-            val rendered = withContext(Dispatchers.Default) {
-                DepthPosterRenderer.renderDepthCollageBitmap(
-                    scene = scene,
-                    aspect = aspect,
-                    customPhoto = customPhoto,
-                    subjectCutout = subjectCutout,
-                    artworksByTrackId = artworkSnapshot,
-                    targetWidth = previewW,
-                    targetHeight = previewH,
-                    animationPhase = phase,
-                )
-            }
-            previewBitmap = rendered
-            phase = (phase + 1f / 48f) % 1f
-            val elapsed = System.currentTimeMillis() - t0
-            delay((62L - elapsed).coerceAtLeast(16L))
+        val startMs = System.currentTimeMillis()
+        while (isActive && liveMotionPreview) {
+            val elapsed = (System.currentTimeMillis() - startMs) % 3200L
+            livePhase = elapsed / 3200f
+            delay(42L)
         }
     }
 
-    // Debounced song search for adding 1–5 tracks
+    // Debounced live YouTube Music song search
     LaunchedEffect(songSearchQuery) {
         val q = songSearchQuery.trim()
         if (q.length < 2) {
@@ -258,397 +240,1000 @@ fun DepthPosterStudioContent(
             isSearchingSongs = false
             return@LaunchedEffect
         }
-        delay(320L)
         isSearchingSongs = true
-        songSearchResults = vm.searchTracksForPoster(q).take(8)
+        delay(320L)
+        val found = runCatching { vm.searchTracksForPoster(q) }.getOrDefault(emptyList())
+        songSearchResults = found.take(8)
         isSearchingSongs = false
     }
 
-    val selectedCard = scene.cards.firstOrNull { it.id == selectedCardId } ?: scene.cards.firstOrNull()
-    val selectedSticker = scene.stickers.firstOrNull { it.id == selectedStickerId }
-
-    fun addTrackToScene(track: Track) {
-        if (scene.cards.size >= 5) {
-            statusMsg = "Maksimal 5 kartu lagu dalam satu poster."
-            return
+    fun runAiSegmentationOn(photo: Bitmap) {
+        scope.launch {
+            isSegmenting = true
+            statusNotice = null
+            errorNotice = null
+            aiStatusDetail = "AI memisahkan subjek & latar..."
+            val outcome = DepthPosterRenderer.segmentForegroundSubject(
+                context = context,
+                sourcePhoto = photo,
+                onStatus = { msg -> aiStatusDetail = msg },
+            )
+            subjectCutout = outcome.bitmap
+            aiStatusDetail = outcome.detailMessage
+            isSegmenting = false
         }
-        val nextTracks = scene.cards.map { it.track } + track
-        val rebuilt = DepthPosterScene.defaultCardsForTracks(nextTracks, scene.layoutPreset)
-        scene = scene.copy(cards = rebuilt)
-        selectedCardId = rebuilt.lastOrNull()?.id
-        selectedStickerId = null
-        statusMsg = null
     }
 
-    fun removeCardFromScene(cardId: String) {
-        if (scene.cards.size <= 1) return
-        val nextTracks = scene.cards.filterNot { it.id == cardId }.map { it.track }
-        val rebuilt = DepthPosterScene.defaultCardsForTracks(nextTracks, scene.layoutPreset)
-        scene = scene.copy(cards = rebuilt)
-        selectedCardId = rebuilt.firstOrNull()?.id
+    // Photo Picker with strict EXIF orientation normalization + 2-Tier Cinema AI Subject Cutout
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isSegmenting = true
+            statusNotice = null
+            errorNotice = null
+            aiStatusDetail = "Memuat foto HD & kalibrasi EXIF..."
+            val normalized = DepthPosterRenderer.loadNormalizedPhotoFromUri(context, uri, maxDim = 1920)
+            if (normalized != null) {
+                customPhoto = normalized
+                subjectCutout = null
+                runAiSegmentationOn(normalized)
+            } else {
+                isSegmenting = false
+                aiStatusDetail = "Gagal membaca foto dari galeri."
+            }
+        }
     }
 
-    LazyColumn(
+    // Cache flat 420×664 Spotify Liquid Glass cards so dragging 3D cards on canvas stays super fluid!
+    val flatCardCacheKey = remember(scene.cards.map { Triple(it.id, it.progress, it.liked) }, scene.cardTheme, scene.liquidIntensity, artworksByTrackId.size) {
+        Triple(
+            scene.cards.map { "${it.id}_${(it.progress * 100).roundToInt()}_${it.liked}" },
+            scene.cardTheme,
+            (scene.liquidIntensity * 100).roundToInt(),
+        )
+    }
+    var cachedFlatCards by remember { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
+    LaunchedEffect(flatCardCacheKey, artworksByTrackId.size) {
+        val artsSnapshot = artworksByTrackId.toMap()
+        val built = withContext(Dispatchers.Default) {
+            DepthPosterRenderer.prepareFlatCards(scene, artsSnapshot, cardIconBitmap)
+        }
+        // Let Android API 26+ NativeAllocationRegistry reclaim old card bitmaps safely so in-flight preview renders never race!
+        cachedFlatCards = built
+    }
+
+    // Render preview canvas bitmap smoothly on background thread
+    LaunchedEffect(scene, aspect, customPhoto, subjectCutout, cachedFlatCards, liveMotionPreview, livePhase) {
+        if (!liveMotionPreview) delay(16L)
+        val previewW = 540
+        val previewH = (previewW * aspect.height / aspect.width.coerceAtLeast(1)).coerceAtLeast(540)
+        val artsSnapshot = artworksByTrackId.toMap()
+        val cardsSnapshot = cachedFlatCards
+        val rendered = withContext(Dispatchers.Default) {
+            DepthPosterRenderer.renderDepthCollageBitmap(
+                scene = scene,
+                aspect = aspect,
+                customPhoto = customPhoto,
+                subjectCutout = subjectCutout,
+                artworksByTrackId = artsSnapshot,
+                targetWidth = previewW,
+                targetHeight = previewH,
+                animationPhase = if (liveMotionPreview) livePhase else null,
+                watermarkBitmap = watermarkBitmap,
+                cardIconBitmap = cardIconBitmap,
+                preRenderedCards = cardsSnapshot.takeIf { it.isNotEmpty() },
+            )
+        }
+        previewBitmap = rendered
+    }
+
+    val latestScene by rememberUpdatedState(scene)
+    val latestAspect by rememberUpdatedState(aspect)
+    val primaryTrack = scene.cards.firstOrNull()?.track ?: initialTrack
+
+    val candidateTracks = remember(songSearchQuery, songSearchResults, uiState.queue, uiState.likedTracks, uiState.history, initialTrack) {
+        if (songSearchQuery.trim().length >= 2) {
+            songSearchResults
+        } else {
+            val seen = HashSet<String>()
+            val list = ArrayList<Track>()
+            (listOf(initialTrack) + uiState.queue + uiState.likedTracks + uiState.history.map { it.track }).forEach { t ->
+                if (seen.add(t.id)) list.add(t)
+            }
+            list.take(10)
+        }
+    }
+
+    fun toggleTrack(candidate: Track) {
+        val currentTracks = scene.cards.map { it.track }
+        if (currentTracks.any { it.id == candidate.id }) {
+            if (currentTracks.size <= 1) return
+            val remaining = currentTracks.filter { it.id != candidate.id }
+            val rebuilt = DepthPosterScene.defaultCardsForTracks(remaining, scene.layoutPreset)
+            scene = scene.copy(cards = rebuilt)
+            if (selectedCardId != null && rebuilt.none { it.id == selectedCardId }) {
+                selectedCardId = null
+            }
+        } else {
+            if (currentTracks.size >= 5) return
+            val next = currentTracks + candidate
+            scene = scene.copy(cards = DepthPosterScene.defaultCardsForTracks(next, scene.layoutPreset))
+        }
+    }
+
+    fun updateTargetCards(transform: (DepthPosterCardItem) -> DepthPosterCardItem) {
+        scene = scene.copy(
+            cards = scene.cards.map { c ->
+                if (selectedCardId == null || c.id == selectedCardId) transform(c) else c
+            },
+        )
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(AuroraColors.ObsidianBg),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Header
-        item {
+        // 1. Clean iOS Navigation Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Tutup",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+            Text(
+                text = "Poster 3D & Story Studio",
+                color = Color.White,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(AuroraColors.Elevated)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Aurora 3D Depth Poster Studio",
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp,
-                        letterSpacing = (-0.3).sp,
-                    )
-                    Text(
-                        "1–5 Lagu • AI Subjek Timbul • Geser Langsung • Foto Live",
-                        color = AuroraColors.TextSecondary,
-                        fontSize = 11.5.sp,
-                    )
-                }
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Tutup", tint = Color.White)
-                }
+                Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(12.dp))
+                Text(
+                    text = "${aspect.width}×${aspect.height}",
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
 
-        // Template switcher (keeps 3D Depth AI #1 + all 12 legacy templates!)
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(PosterTemplate.entries) { tpl ->
-                    FilterChip(
-                        selected = selectedTemplate == tpl,
-                        onClick = { onSelectTemplate(tpl) },
-                        label = { Text("${tpl.label} · ${tpl.badge}", fontSize = 12.sp) },
-                    )
-                }
-            }
-        }
+        // 2. Scrollable Canvas + 3-Tab Editor Deck
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Interactive 3D Poster Canvas Stage
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val stageRatio = aspect.width.toFloat() / aspect.height.toFloat()
+                    val stageWidthFraction = when (aspect) {
+                        PosterAspect.STORY_9X16 -> 0.62f
+                        PosterAspect.FEED_4X5 -> 0.70f
+                        PosterAspect.SQUARE_1X1 -> 0.70f
+                    }
 
-        // Interactive Direct-Drag 3D Preview Canvas
-        item {
-            var activeDragId by remember { mutableStateOf<String?>(null) }
-            var activeDragIsSticker by remember { mutableStateOf(false) }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val aspectRatio = aspect.width.toFloat() / aspect.height.toFloat()
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(if (aspect == PosterAspect.STORY_9X16) 0.72f else 0.84f)
-                        .aspectRatio(aspectRatio)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(AuroraColors.Surface)
-                        .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(22.dp))
-                        .onSizeChanged { canvasSize = it }
-                        .pointerInput(initialTrack.id) {
-                            detectTapGestures { offset ->
-                                val w = latestCanvasSize.width.coerceAtLeast(1).toFloat()
-                                val h = latestCanvasSize.height.coerceAtLeast(1).toFloat()
-                                val nx = offset.x / w
-                                val ny = offset.y / h
-                                val hitSticker = latestScene.stickers.minByOrNull { hypot(it.x - nx, it.y - ny) }
-                                if (hitSticker != null && hypot(hitSticker.x - nx, hitSticker.y - ny) < 0.11f) {
-                                    selectedStickerId = hitSticker.id
-                                    return@detectTapGestures
-                                }
-                                val hitCard = latestScene.cards.minByOrNull { hypot(it.x - nx, it.y - ny) }
-                                if (hitCard != null && hypot(hitCard.x - nx, hitCard.y - ny) < 0.24f) {
-                                    selectedCardId = hitCard.id
-                                    selectedStickerId = null
-                                }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(stageWidthFraction)
+                            .aspectRatio(stageRatio)
+                            .shadow(22.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                            .clip(RoundedCornerShape(24.dp))
+                            .border(0.85.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                            .onSizeChanged {
+                                canvasWidthPx = it.width.coerceAtLeast(1)
+                                canvasHeightPx = it.height.coerceAtLeast(1)
                             }
-                        }
-                        .pointerInput(initialTrack.id) {
-                            detectDragGestures(
-                                onDragStart = { startOffset ->
-                                    val w = latestCanvasSize.width.coerceAtLeast(1).toFloat()
-                                    val h = latestCanvasSize.height.coerceAtLeast(1).toFloat()
-                                    val nx = startOffset.x / w
-                                    val ny = startOffset.y / h
-                                    val hitSticker = latestScene.stickers.minByOrNull { hypot(it.x - nx, it.y - ny) }
-                                    if (hitSticker != null && hypot(hitSticker.x - nx, hitSticker.y - ny) < 0.12f) {
-                                        activeDragId = hitSticker.id
-                                        activeDragIsSticker = true
-                                        selectedStickerId = hitSticker.id
+                            .pointerInput(Unit) {
+                                // Exact grab-point-preserving drag (zero teleporting, 1:1 with iOS!)
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val w = canvasWidthPx.toFloat().coerceAtLeast(1f)
+                                    val h = canvasHeightPx.toFloat().coerceAtLeast(1f)
+                                    val sx = down.position.x / w
+                                    val sy = down.position.y / h
+                                    val sc = latestScene
+                                    val baseCardFrac = when (latestAspect) {
+                                        PosterAspect.SQUARE_1X1 -> 0.27f
+                                        PosterAspect.FEED_4X5 -> 0.32f
+                                        PosterAspect.STORY_9X16 -> 0.38f
+                                    }
+
+                                    val hitEmoji = sc.stickers.reversed().firstOrNull { hypot(it.x - sx, it.y - sy) < 0.11f }
+                                    val hitCard = if (hitEmoji == null) {
+                                        sc.cards.reversed().firstOrNull { c ->
+                                            val cwFrac = baseCardFrac * c.scale
+                                            val chFrac = cwFrac * (664f / 420f) * (w / h)
+                                            abs(c.x - sx) <= cwFrac * 0.58f && abs(c.y - sy) <= chFrac * 0.58f
+                                        }
                                     } else {
-                                        val hitCard = latestScene.cards.minByOrNull { hypot(it.x - nx, it.y - ny) }
-                                        if (hitCard != null && hypot(hitCard.x - nx, hitCard.y - ny) < 0.28f) {
-                                            activeDragId = hitCard.id
-                                            activeDragIsSticker = false
-                                            selectedCardId = hitCard.id
-                                            selectedStickerId = null
-                                        } else {
-                                            activeDragId = null
+                                        null
+                                    }
+
+                                    val startX: Float
+                                    val startY: Float
+                                    val draggingEmojiId: String?
+                                    val draggingCardId: String?
+
+                                    if (hitEmoji != null) {
+                                        draggingEmojiId = hitEmoji.id
+                                        draggingCardId = null
+                                        startX = hitEmoji.x
+                                        startY = hitEmoji.y
+                                        selectedStickerId = hitEmoji.id
+                                        selectedCardId = null
+                                    } else if (hitCard != null) {
+                                        draggingCardId = hitCard.id
+                                        draggingEmojiId = null
+                                        startX = hitCard.x
+                                        startY = hitCard.y
+                                        selectedCardId = hitCard.id
+                                        selectedStickerId = null
+                                    } else {
+                                        selectedCardId = null
+                                        selectedStickerId = null
+                                        return@awaitEachGesture
+                                    }
+
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull() ?: break
+                                        if (!change.pressed) break
+                                        val tx = change.position.x - down.position.x
+                                        val ty = change.position.y - down.position.y
+                                        if (hypot(tx, ty) > 2.5f) {
+                                            change.consume()
+                                            val nx = (startX + tx / w).coerceIn(0.06f, 0.94f)
+                                            val ny = (startY + ty / h).coerceIn(0.08f, 0.94f)
+                                            if (draggingEmojiId != null) {
+                                                scene = scene.copy(
+                                                    stickers = scene.stickers.map { if (it.id == draggingEmojiId) it.copy(x = nx, y = ny) else it },
+                                                )
+                                            } else if (draggingCardId != null) {
+                                                scene = scene.copy(
+                                                    cards = scene.cards.map { if (it.id == draggingCardId) it.copy(x = nx, y = ny) else it },
+                                                )
+                                            }
                                         }
                                     }
-                                },
-                                onDrag = { change, dragAmount ->
-                                    val dragId = activeDragId ?: return@detectDragGestures
-                                    change.consume()
-                                    val w = latestCanvasSize.width.coerceAtLeast(1).toFloat()
-                                    val h = latestCanvasSize.height.coerceAtLeast(1).toFloat()
-                                    val dx = dragAmount.x / w
-                                    val dy = dragAmount.y / h
-                                    if (activeDragIsSticker) {
-                                        scene = scene.copy(
-                                            stickers = scene.stickers.map { st ->
-                                                if (st.id == dragId) {
-                                                    st.copy(
-                                                        x = (st.x + dx).coerceIn(0.08f, 0.92f),
-                                                        y = (st.y + dy).coerceIn(0.08f, 0.92f),
-                                                    )
-                                                } else st
-                                            },
-                                        )
-                                    } else {
-                                        scene = scene.copy(
-                                            cards = scene.cards.map { c ->
-                                                if (c.id == dragId) {
-                                                    c.copy(
-                                                        x = (c.x + dx).coerceIn(0.14f, 0.86f),
-                                                        y = (c.y + dy).coerceIn(0.14f, 0.86f),
-                                                    )
-                                                } else c
-                                            },
-                                        )
-                                    }
-                                },
-                                onDragEnd = { activeDragId = null },
-                                onDragCancel = { activeDragId = null },
+                                }
+                            },
+                    ) {
+                        previewBitmap?.let { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Pratinjau Poster 3D",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
                             )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    previewBitmap?.let { bmp ->
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Preview 3D Depth Poster",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    if (isSegmenting) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0x99000000)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                        }
+
+                        // Dashed cyan selection indicator matching iOS DepthCollagePosterCanvas
+                        if (selectedCardId != null || selectedStickerId != null) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                                val baseCardW = when (aspect) {
+                                    PosterAspect.SQUARE_1X1 -> size.width * 0.27f
+                                    PosterAspect.FEED_4X5 -> size.width * 0.32f
+                                    PosterAspect.STORY_9X16 -> size.width * 0.38f
+                                }
+                                scene.cards.firstOrNull { it.id == selectedCardId }?.let { c ->
+                                    val cw = baseCardW * c.scale
+                                    val ch = cw * (664f / 420f)
+                                    drawRoundRect(
+                                        color = AuroraColors.Cyan,
+                                        topLeft = Offset(size.width * c.x - cw / 2f, size.height * c.y - ch / 2f),
+                                        size = Size(cw, ch),
+                                        cornerRadius = CornerRadius(18f, 18f),
+                                        style = Stroke(width = 3.5f, pathEffect = dash),
+                                    )
+                                }
+                                scene.stickers.firstOrNull { it.id == selectedStickerId }?.let { em ->
+                                    val s = size.width * 0.14f * em.scale
+                                    drawRoundRect(
+                                        color = AuroraColors.Cyan,
+                                        topLeft = Offset(size.width * em.x - s / 2f, size.height * em.y - s / 2f),
+                                        size = Size(s, s),
+                                        cornerRadius = CornerRadius(12f, 12f),
+                                        style = Stroke(width = 2.8f, pathEffect = dash),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isSegmenting) {
+                            Box(
+                                modifier = Modifier.fillMaxSize().background(Color(0x73000000)),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
-                                Text("AI memisahkan subjek...", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Column(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xDE15161C))
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+                                    Text("AI memisahkan subjek...", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
-                }
 
-                // Quick canvas action bar: Upload Photo + Live Preview + Ratio
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = { photoPicker.launch("image/*") },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        shape = CircleShape,
-                        modifier = Modifier.weight(1f),
+                    // Under-Canvas Helper Bar + Live Preview Pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(if (customPhoto == null) "Upload Foto" else "Ganti Foto", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = { isLivePreview = !isLivePreview },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isLivePreview) AuroraColors.Cyan else AuroraColors.Elevated,
-                            contentColor = if (isLivePreview) Color.Black else Color.White,
-                        ),
-                        shape = CircleShape,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isLivePreview) "Live Aktif" else "Pratinjau Live", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-                Text(
-                    text = "$segmentStatus • Geser kartu/emoji langsung di kanvas",
-                    color = AuroraColors.TextSecondary,
-                    fontSize = 11.sp,
-                )
-            }
-        }
-
-        // Aspect Ratio + Smart 1-5 Layout Presets
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(AuroraColors.Surface)
-                    .border(1.dp, AuroraColors.GlassBorder, RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Layout Otomatis & Rasio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(DepthLayoutPreset.entries) { preset ->
-                        FilterChip(
-                            selected = scene.layoutPreset == preset,
-                            onClick = {
-                                val tracks = scene.cards.map { it.track }
-                                val rebuilt = DepthPosterScene.defaultCardsForTracks(tracks, preset)
-                                scene = scene.copy(layoutPreset = preset, cards = rebuilt)
-                                selectedCardId = rebuilt.firstOrNull()?.id
-                            },
-                            label = { Text(preset.label, fontSize = 12.sp) },
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PosterAspect.entries.forEach { asp ->
-                        FilterChip(
-                            selected = aspect == asp,
-                            onClick = { aspect = asp },
-                            label = { Text(asp.label, fontSize = 12.sp) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // 1-5 Songs Picker & Live Search
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(AuroraColors.Surface)
-                    .border(1.dp, AuroraColors.GlassBorder, RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    "Lagu di Poster (${scene.cards.size}/5) — ketuk untuk atur 3D",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.5.sp,
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(scene.cards, key = { _, c -> c.id }) { idx, card ->
-                        val isSel = selectedCard?.id == card.id
+                        Text("Geser kartu atau emoji di kanvas", color = AuroraColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                         Row(
                             modifier = Modifier
+                                .auroraTactileClickable(pressedScale = 0.93f) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    liveMotionPreview = !liveMotionPreview
+                                }
+                                .clip(CircleShape)
+                                .background(if (liveMotionPreview) Color.White else AuroraColors.Elevated)
+                                .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (liveMotionPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = if (liveMotionPreview) Color.Black else Color.White,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = if (liveMotionPreview) "Live Aktif" else "Live",
+                                color = if (liveMotionPreview) Color.Black else Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    // AI Subject Cutout Status Banner (Exact iOS cyan tint + retry button if needed!)
+                    val hasCutout = subjectCutout != null
+                    val aiStatusText = when {
+                        isSegmenting -> aiStatusDetail ?: "AI sedang memisahkan subjek dengan halus..."
+                        customPhoto == null -> "Upload foto untuk aktifkan efek AI Subjek Timbul 3D"
+                        hasCutout && scene.depthCutoutEnabled -> aiStatusDetail ?: "AI Subjek Timbul aktif • Objek tengah tampil di depan kartu"
+                        hasCutout -> "AI Subjek Timbul siap (nonaktif sementara)"
+                        else -> aiStatusDetail ?: "Foto dimuat • Gunakan foto dengan subjek/orang yang jelas"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (hasCutout) AuroraColors.Cyan.copy(alpha = 0.10f) else AuroraColors.Surface)
+                            .border(
+                                0.75.dp,
+                                if (hasCutout) AuroraColors.Cyan.copy(alpha = 0.28f) else AuroraColors.HairlineBorder,
+                                RoundedCornerShape(12.dp),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (hasCutout) Icons.Rounded.Layers else Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            tint = if (hasCutout) AuroraColors.Cyan else AuroraColors.TextSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = aiStatusText,
+                            color = if (hasCutout) Color.White.copy(alpha = 0.92f) else AuroraColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (customPhoto != null && !hasCutout && !isSegmenting) {
+                            Text(
+                                text = "Coba Ulang",
+                                color = AuroraColors.Cyan,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { customPhoto?.let { runAiSegmentationOn(it) } }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Clean 3-Tab Segmented Capsule Bar (Exact iOS Studio Tab Bar!)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StudioTab.entries.forEach { tab ->
+                        val isSel = activeTab == tab
+                        val icon = when (tab) {
+                            StudioTab.PHOTO_SONGS -> Icons.Rounded.AutoAwesome
+                            StudioTab.TILT_LIQUID -> Icons.Rounded.Tune
+                            StudioTab.EMOJI_RATIO -> Icons.Rounded.EmojiEmotions
+                        }
+                        val label = if (tab == StudioTab.PHOTO_SONGS) "Foto & Lagu (${scene.cards.size})" else tab.title
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .auroraTactileClickable(pressedScale = 0.95f) { activeTab = tab }
                                 .clip(CircleShape)
                                 .background(if (isSel) Color.White else AuroraColors.Elevated)
-                                .clickable {
-                                    selectedCardId = card.id
-                                    selectedStickerId = null
-                                }
-                                .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                .padding(vertical = 9.dp, horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            Icon(icon, null, tint = if (isSel) Color.Black else Color.White.copy(alpha = 0.78f), modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                "${idx + 1}. ${card.track.title.take(15)}",
-                                color = if (isSel) Color.Black else Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = label,
+                                color = if (isSel) Color.Black else Color.White.copy(alpha = 0.78f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            if (scene.cards.size > 1) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Hapus",
-                                    tint = if (isSel) Color.Black else AuroraColors.TextSecondary,
+                        }
+                    }
+                }
+            }
+
+            // 4. Active Tab Controls Card (cardSurface, 20dp radius, hairlineBorder)
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(AuroraColors.Surface)
+                        .border(0.75.dp, AuroraColors.HairlineBorder, RoundedCornerShape(20.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    when (activeTab) {
+                        StudioTab.PHOTO_SONGS -> {
+                            // Top Row: Upload Photo + AI Timbul ON/OFF + Reset
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
                                     modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { removeCardFromScene(card.id) },
+                                        .weight(1f)
+                                        .auroraTactileClickable { photoPicker.launch("image/*") }
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(Color.White)
+                                        .padding(vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.Upload, null, tint = Color.Black, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (customPhoto == null) "Upload Foto Subjek" else "Ganti Foto Subjek",
+                                        color = Color.Black,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .auroraTactileClickable { scene = scene.copy(depthCutoutEnabled = !scene.depthCutoutEnabled) }
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(if (scene.depthCutoutEnabled) AuroraColors.Cyan.copy(alpha = 0.14f) else AuroraColors.Elevated)
+                                        .border(
+                                            0.8.dp,
+                                            if (scene.depthCutoutEnabled) AuroraColors.Cyan.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
+                                            RoundedCornerShape(13.dp),
+                                        )
+                                        .padding(horizontal = 11.dp, vertical = 11.dp),
+                                ) {
+                                    Text(
+                                        text = if (scene.depthCutoutEnabled) "AI Timbul: ON" else "AI Timbul: OFF",
+                                        color = if (scene.depthCutoutEnabled) AuroraColors.Cyan else Color.White.copy(alpha = 0.70f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+
+                                if (customPhoto != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .auroraTactileClickable {
+                                                customPhoto = null
+                                                subjectCutout = null
+                                                scene = scene.copy(
+                                                    bgBlur = 0f,
+                                                    cards = DepthPosterScene.defaultCardsForTracks(scene.cards.map { it.track }, scene.layoutPreset),
+                                                )
+                                            }
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(AuroraColors.Elevated),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = "Reset", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+
+                            // 4 Smart Auto 3D Layouts (2×2 Grid)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Tata Letak 3D Otomatis (${scene.cards.size}/5 Lagu)", color = AuroraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                DepthLayoutPreset.entries.chunked(2).forEach { pair ->
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        pair.forEach { preset ->
+                                            val active = scene.layoutPreset == preset
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .auroraTactileClickable(pressedScale = 0.96f) {
+                                                        scene = scene.copy(
+                                                            layoutPreset = preset,
+                                                            cards = DepthPosterScene.defaultCardsForTracks(scene.cards.map { it.track }, preset),
+                                                        )
+                                                    }
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (active) Color.White else AuroraColors.Elevated)
+                                                    .padding(vertical = 9.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(preset.label, color = if (active) Color.Black else Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Selected 1–5 Songs Chips
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Lagu Terpilih (1–5 Kartu) — ketuk atur 3D", color = AuroraColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    if (selectedCardId != null) {
+                                        Text(
+                                            text = "Atur semua",
+                                            color = AuroraColors.Cyan,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable { selectedCardId = null },
+                                        )
+                                    }
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    itemsIndexed(scene.cards, key = { _, c -> c.id }) { idx, card ->
+                                        val isSel = selectedCardId == card.id
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (isSel) AuroraColors.Cyan.copy(alpha = 0.20f) else AuroraColors.Elevated)
+                                                .border(
+                                                    if (isSel) 1.2.dp else 0.7.dp,
+                                                    if (isSel) AuroraColors.Cyan else Color.White.copy(alpha = 0.10f),
+                                                    CircleShape,
+                                                )
+                                                .clickable {
+                                                    selectedCardId = if (isSel) null else card.id
+                                                    selectedStickerId = null
+                                                }
+                                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            AsyncImage(
+                                                model = card.track.upgradedArtworkUrl(),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)),
+                                            )
+                                            Text(
+                                                text = "${idx + 1}. ${card.track.title.take(14)}",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                            )
+                                            if (scene.cards.size > 1) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Hapus lagu",
+                                                    tint = Color.White.copy(alpha = 0.65f),
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clickable { toggleTrack(card.track) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Live YouTube Music Song Search Bar
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(AuroraColors.Elevated)
+                                    .padding(horizontal = 11.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Rounded.Search, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(16.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (songSearchQuery.isEmpty()) {
+                                        Text("Cari lagu YouTube Music untuk ditambahkan (maks. 5)...", color = AuroraColors.TextTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    BasicTextField(
+                                        value = songSearchQuery,
+                                        onValueChange = { songSearchQuery = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(color = Color.White, fontSize = 12.5.sp),
+                                        cursorBrush = SolidColor(AuroraColors.Cyan),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                if (isSearchingSongs) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                } else if (songSearchQuery.isNotEmpty()) {
+                                    Icon(
+                                        Icons.Rounded.Cancel,
+                                        contentDescription = "Hapus",
+                                        tint = AuroraColors.TextTertiary,
+                                        modifier = Modifier.size(16.dp).clickable {
+                                            songSearchQuery = ""
+                                            songSearchResults = emptyList()
+                                        },
+                                    )
+                                }
+                            }
+
+                            // Track Picker List
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                candidateTracks.take(8).forEach { cand ->
+                                    val added = scene.cards.any { it.track.id == cand.id }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .auroraTactileClickable(pressedScale = 0.975f) { toggleTrack(cand) }
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (added) AuroraColors.Mint.copy(alpha = 0.10f) else AuroraColors.Elevated)
+                                            .border(
+                                                0.8.dp,
+                                                if (added) AuroraColors.Mint.copy(alpha = 0.35f) else Color.Transparent,
+                                                RoundedCornerShape(12.dp),
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        AsyncImage(
+                                            model = cand.upgradedArtworkUrl(),
+                                            contentDescription = cand.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.08f)),
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(cand.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(cand.artist, color = AuroraColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(
+                                            imageVector = if (added) Icons.Rounded.CheckCircle else Icons.Rounded.AddCircle,
+                                            contentDescription = null,
+                                            tint = if (added) AuroraColors.Mint else Color.White.copy(alpha = 0.35f),
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        StudioTab.TILT_LIQUID -> {
+                            val selectedCard = scene.cards.firstOrNull { it.id == selectedCardId }
+                            val refCard = selectedCard ?: scene.cards.firstOrNull()
+
+                            // Active target banner
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(AuroraColors.Elevated)
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (selectedCard != null) "Mengatur Kartu Terpilih" else "Mengatur Semua Kartu (${scene.cards.size})",
+                                        color = AuroraColors.Cyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = selectedCard?.track?.title ?: "Ketuk kartu di kanvas untuk atur individual",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (selectedCard != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .clickable { selectedCardId = null }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
+                                        Text("Atur Semua", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            // Frosted Glass Card Theme Picker
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text("Warna Frosted Glass Kartu", color = AuroraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    items(PosterCardTheme.entries) { theme ->
+                                        val active = scene.cardTheme == theme
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (active) Color.White else AuroraColors.Elevated)
+                                                .clickable { scene = scene.copy(cardTheme = theme) }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        ) {
+                                            Text(theme.label, color = if (active) Color.Black else Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 3D Perspective Sliders
+                            StudioSliderRow("Kemiringan Y (Kiri–Kanan 3D)", refCard?.tiltY ?: 0f, -30f..30f, "${(refCard?.tiltY ?: 0f).roundToInt()}°") { v ->
+                                updateTargetCards { it.copy(tiltY = v) }
+                            }
+                            StudioSliderRow("Kemiringan X (Atas–Bawah 3D)", refCard?.tiltX ?: 0f, -26f..26f, "${(refCard?.tiltX ?: 0f).roundToInt()}°") { v ->
+                                updateTargetCards { it.copy(tiltX = v) }
+                            }
+                            StudioSliderRow("Rotasi Z (Miring Kartu)", refCard?.rotateZ ?: 0f, -24f..24f, "${(refCard?.rotateZ ?: 0f).roundToInt()}°") { v ->
+                                updateTargetCards { it.copy(rotateZ = v) }
+                            }
+                            StudioSliderRow("Skala Kartu", (refCard?.scale ?: 1f) * 100f, 65f..130f, "${((refCard?.scale ?: 1f) * 100f).roundToInt()}%") { v ->
+                                updateTargetCards { it.copy(scale = v / 100f) }
+                            }
+                            StudioSliderRow("Posisi Progress Lagu", (refCard?.progress ?: 0.42f) * 100f, 8f..92f, "${((refCard?.progress ?: 0.42f) * 100f).roundToInt()}%") { v ->
+                                updateTargetCards { it.copy(progress = v / 100f) }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Tanda Disukai (Spotify ✓)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                AuroraSwitch(
+                                    checked = refCard?.liked ?: true,
+                                    activeColor = AuroraColors.SpotifyGreen,
+                                    onCheckedChange = { v -> updateTargetCards { it.copy(liked = v) } },
+                                )
+                            }
+
+                            AuroraHairlineDivider()
+
+                            // Liquid Glass, Optical Lens Flare & Depth Shadow Sliders
+                            StudioSliderRow("Transparansi & Blur Liquid Glass", scene.liquidIntensity * 100f, 15f..100f, "${(scene.liquidIntensity * 100f).roundToInt()}%") { v ->
+                                scene = scene.copy(liquidIntensity = v / 100f)
+                            }
+                            StudioSliderRow("Kilau Lensa Optik (Lens Flare)", scene.glintStrength * 100f, 0f..100f, "${(scene.glintStrength * 100f).roundToInt()}%") { v ->
+                                scene = scene.copy(glintStrength = v / 100f)
+                            }
+                            StudioSliderRow("Bayangan Subjek Timbul", scene.subjectShadow * 100f, 0f..100f, "${(scene.subjectShadow * 100f).roundToInt()}%") { v ->
+                                scene = scene.copy(subjectShadow = v / 100f)
+                            }
+                            StudioSliderRow("Blur Latar Foto", scene.bgBlur, 0f..32f, "${scene.bgBlur.roundToInt()}px") { v ->
+                                scene = scene.copy(bgBlur = v)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Watermark Ikon Aurora (Tengah Atas)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                AuroraSwitch(
+                                    checked = scene.showWatermark,
+                                    onCheckedChange = { scene = scene.copy(showWatermark = it) },
                                 )
                             }
                         }
-                    }
-                }
 
-                if (scene.cards.size < 5) {
-                    OutlinedTextField(
-                        value = songSearchQuery,
-                        onValueChange = { songSearchQuery = it },
-                        placeholder = { Text("Cari lagu untuk ditambahkan (maks 5)...", fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (isSearchingSongs) {
-                        Text("Mencari lagu di YouTube Music...", color = AuroraColors.TextSecondary, fontSize = 11.5.sp)
-                    } else if (songSearchResults.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            songSearchResults.take(5).forEach { track ->
+                        StudioTab.EMOJI_RATIO -> {
+                            // Canvas Aspect Ratio Segmented Picker
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Rasio Kanvas Poster", color = AuroraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(AuroraColors.Elevated)
-                                        .clickable {
-                                            addTrackToScene(track)
-                                            songSearchQuery = ""
-                                            songSearchResults = emptyList()
-                                        }
-                                        .padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    AsyncImage(
-                                        model = track.upgradedArtworkUrl(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)),
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(track.title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(track.artist, color = AuroraColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    PosterAspect.entries.forEach { asp ->
+                                        val active = aspect == asp
+                                        val label = when (asp) {
+                                            PosterAspect.STORY_9X16 -> "Story 9:16"
+                                            PosterAspect.FEED_4X5 -> "Feed 4:5"
+                                            PosterAspect.SQUARE_1X1 -> "Square 1:1"
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (active) Color.White else Color.Transparent)
+                                                .clickable { aspect = asp }
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(label, color = if (active) Color.Black else Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
-                                    Icon(Icons.Rounded.Add, contentDescription = "Tambah", tint = AuroraColors.Cyan, modifier = Modifier.size(20.dp))
                                 }
                             }
-                        }
-                    } else {
-                        val quickAdd = candidatePool.filter { cand -> scene.cards.none { it.track.id == cand.id } }.take(8)
-                        if (quickAdd.isNotEmpty()) {
-                            Text("Tambah Cepat dari Riwayat / Antrean", color = AuroraColors.TextSecondary, fontSize = 11.sp)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(quickAdd, key = { it.id }) { cand ->
-                                    Row(
+
+                            // 5×3 Curated Emoji Stickers Grid
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Tambah Stiker Emoji (Geser bebas di kanvas)", color = AuroraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                CURATED_EMOJIS.chunked(5).forEach { row ->
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        row.forEach { em ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(40.dp)
+                                                    .auroraTactileClickable(pressedScale = 0.92f) {
+                                                        val idx = scene.stickers.size
+                                                        val item = DepthEmojiSticker(
+                                                            id = "em_${System.currentTimeMillis()}_$idx",
+                                                            emoji = em,
+                                                            x = 0.34f + (idx % 3) * 0.16f,
+                                                            y = 0.28f + (idx % 2) * 0.24f,
+                                                            scale = 1.0f,
+                                                            rotation = ((idx % 3) - 1) * 10f,
+                                                            inFrontOfSubject = true,
+                                                        )
+                                                        scene = scene.copy(stickers = scene.stickers + item)
+                                                        selectedStickerId = item.id
+                                                        selectedCardId = null
+                                                    }
+                                                    .clip(RoundedCornerShape(11.dp))
+                                                    .background(AuroraColors.Elevated),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(em, fontSize = 20.sp)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val activeEmoji = scene.stickers.firstOrNull { it.id == selectedStickerId }
+                                if (activeEmoji != null) {
+                                    Column(
                                         modifier = Modifier
-                                            .clip(CircleShape)
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(13.dp))
                                             .background(AuroraColors.Elevated)
-                                            .clickable { addTrackToScene(cand) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            .padding(11.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(Icons.Rounded.Add, contentDescription = null, tint = AuroraColors.Mint, modifier = Modifier.size(14.dp))
-                                        Text(cand.title.take(18), color = Color.White, fontSize = 11.5.sp, maxLines = 1)
+                                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("Stiker aktif: ${activeEmoji.emoji}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color.White)
+                                                    .clickable {
+                                                        scene = scene.copy(
+                                                            stickers = scene.stickers.map {
+                                                                if (it.id == activeEmoji.id) it.copy(inFrontOfSubject = !it.inFrontOfSubject) else it
+                                                            },
+                                                        )
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            ) {
+                                                Text(if (activeEmoji.inFrontOfSubject) "Depan Subjek" else "Belakang Subjek", color = Color.Black, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Text(
+                                                text = "Hapus",
+                                                color = AuroraColors.Rose,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.clickable {
+                                                    scene = scene.copy(stickers = scene.stickers.filterNot { it.id == activeEmoji.id })
+                                                    selectedStickerId = null
+                                                },
+                                            )
+                                        }
+                                        StudioSliderRow("Ukuran Emoji", activeEmoji.scale * 100f, 55f..190f, "${(activeEmoji.scale * 100f).roundToInt()}%") { v ->
+                                            scene = scene.copy(stickers = scene.stickers.map { if (it.id == activeEmoji.id) it.copy(scale = v / 100f) else it })
+                                        }
+                                        StudioSliderRow("Rotasi Emoji", activeEmoji.rotation, -45f..45f, "${activeEmoji.rotation.roundToInt()}°") { v ->
+                                            scene = scene.copy(stickers = scene.stickers.map { if (it.id == activeEmoji.id) it.copy(rotation = v) else it })
+                                        }
                                     }
+                                }
+                            }
+
+                            AuroraHairlineDivider()
+
+                            // Live Photo 3D vs Video + Music Export Selector
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Mode Unduhan Bergerak", color = AuroraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(AuroraColors.Elevated)
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    MotionExportMode.entries.forEach { m ->
+                                        val active = motionMode == m
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (active) Color.White else Color.Transparent)
+                                                .clickable { motionMode = m }
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(m.label, color = if (active) Color.Black else Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                StudioSliderRow("Durasi Animasi 3D", clipDuration, 4f..12f, "${clipDuration.roundToInt()} dtk") { clipDuration = it }
+
+                                if (motionMode == MotionExportMode.VIDEO_MUSIC) {
+                                    StudioSliderRow(
+                                        "Potongan Audio (${primaryTrack.title.take(18)})",
+                                        clipStart,
+                                        0f..primaryTrack.durationSeconds.toFloat().coerceAtLeast(30f),
+                                        "mulai ${formatDuration(clipStart.toDouble())}",
+                                    ) { clipStart = it }
+                                } else {
+                                    Text(
+                                        "Menyimpan animasi Spatial 3D Parallax 1080p MP4 halus ke Galeri/Movies/Aurora.",
+                                        color = AuroraColors.TextSecondary,
+                                        fontSize = 11.sp,
+                                    )
                                 }
                             }
                         }
@@ -657,268 +1242,143 @@ fun DepthPosterStudioContent(
             }
         }
 
-        // Selected Card 3D Perspective & Tilt Sliders
-        if (selectedCard != null) {
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(AuroraColors.Surface)
-                        .border(1.dp, AuroraColors.GlassBorder, RoundedCornerShape(18.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        "Kemiringan 3D: ${selectedCard.track.title.take(24)}",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp,
-                    )
-                    DepthSliderRow("Tilt X (Atas/Bawah)", selectedCard.tiltX, -32f..32f, "${selectedCard.tiltX.roundToInt()}°") { v ->
-                        scene = scene.copy(cards = scene.cards.map { if (it.id == selectedCard.id) it.copy(tiltX = v) else it })
-                    }
-                    DepthSliderRow("Tilt Y (Kiri/Kanan)", selectedCard.tiltY, -38f..38f, "${selectedCard.tiltY.roundToInt()}°") { v ->
-                        scene = scene.copy(cards = scene.cards.map { if (it.id == selectedCard.id) it.copy(tiltY = v) else it })
-                    }
-                    DepthSliderRow("Rotasi Z", selectedCard.rotateZ, -26f..26f, "${selectedCard.rotateZ.roundToInt()}°") { v ->
-                        scene = scene.copy(cards = scene.cards.map { if (it.id == selectedCard.id) it.copy(rotateZ = v) else it })
-                    }
-                    DepthSliderRow("Skala Kartu", selectedCard.scale, 0.65f..1.35f, "${(selectedCard.scale * 100).roundToInt()}%") { v ->
-                        scene = scene.copy(cards = scene.cards.map { if (it.id == selectedCard.id) it.copy(scale = v) else it })
-                    }
-                    DepthSliderRow("Posisi Progress", selectedCard.progress, 0.08f..0.92f, "${(selectedCard.progress * 100).roundToInt()}%") { v ->
-                        scene = scene.copy(cards = scene.cards.map { if (it.id == selectedCard.id) it.copy(progress = v) else it })
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Ikon Hati Merah (Disukai)", color = Color.White, fontSize = 13.sp)
-                        Switch(
-                            checked = selectedCard.liked,
-                            onCheckedChange = { liked ->
-                                scene = scene.copy(cards = scene.cards.map { if (it.id == selectedCard.id) it.copy(liked = liked) else it })
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Global Liquid Glass, 4-Point Glint & AI Depth Controls
-        item {
+        // 5. Pinned Clean Bottom Dual Export Bar (Exact iOS Bottom Export Bar!)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AuroraColors.Surface.copy(alpha = 0.96f))
+                .navigationBarsPadding(),
+        ) {
+            AuroraHairlineDivider()
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(AuroraColors.Surface)
-                    .border(1.dp, AuroraColors.GlassBorder, RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("Liquid Glass, Kilau & Depth AI", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                DepthSliderRow("Intensitas Liquid Glass", scene.liquidIntensity, 0f..1f, "${(scene.liquidIntensity * 100).roundToInt()}%") { v ->
-                    scene = scene.copy(liquidIntensity = v)
-                }
-                DepthSliderRow("Kilau Bintang 4-Titik (Glint)", scene.glintStrength, 0f..1f, "${(scene.glintStrength * 100).roundToInt()}%") { v ->
-                    scene = scene.copy(glintStrength = v)
-                }
-                DepthSliderRow("Bayangan Subjek Timbul", scene.subjectShadow, 0f..1f, "${(scene.subjectShadow * 100).roundToInt()}%") { v ->
-                    scene = scene.copy(subjectShadow = v)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("AI Subjek Timbul di Depan Kartu", color = Color.White, fontSize = 13.sp)
-                    Switch(checked = scene.depthCutoutEnabled, onCheckedChange = { scene = scene.copy(depthCutoutEnabled = it) })
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Watermark Ikon Aurora (Transparan)", color = Color.White, fontSize = 13.sp)
-                    Switch(checked = scene.showWatermark, onCheckedChange = { scene = scene.copy(showWatermark = it) })
-                }
-            }
-        }
-
-        // Draggable Emoji Stickers (Front / Back of AI Subject)
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(AuroraColors.Surface)
-                    .border(1.dp, AuroraColors.GlassBorder, RoundedCornerShape(18.dp))
-                    .padding(14.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Stiker Emoji (Geser di Kanvas)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(CURATED_STICKERS) { emoji ->
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(AuroraColors.Elevated)
-                                .clickable {
-                                    val st = DepthEmojiSticker(
-                                        id = "em_${System.currentTimeMillis()}_${scene.stickers.size}",
-                                        emoji = emoji,
-                                        x = 0.25f + (scene.stickers.size % 4) * 0.16f,
-                                        y = 0.35f + (scene.stickers.size % 3) * 0.16f,
-                                    )
-                                    scene = scene.copy(stickers = scene.stickers + st)
-                                    selectedStickerId = st.id
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(emoji, fontSize = 20.sp)
-                        }
+                if (isExporting) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(statusNotice ?: "Merender 1080p HD...", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        LinearProgressIndicator(
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                        )
                     }
+                } else if (statusNotice != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.CheckCircle, null, tint = AuroraColors.Mint, modifier = Modifier.size(15.dp))
+                        Text(statusNotice!!, color = AuroraColors.Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                    }
+                } else if (errorNotice != null) {
+                    Text(errorNotice!!, color = AuroraColors.Rose, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 2)
                 }
-                if (selectedSticker != null) {
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Secondary Button: Simpan PNG 1080p
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .weight(1f)
+                            .auroraTactileClickable(enabled = !isExporting) {
+                                isExporting = true
+                                errorNotice = null
+                                statusNotice = "Merender Poster 3D HD 1080p..."
+                                scope.launch {
+                                    runCatching {
+                                        val hd = withContext(Dispatchers.Default) {
+                                            DepthPosterRenderer.renderDepthCollageBitmap(
+                                                scene = scene,
+                                                aspect = aspect,
+                                                customPhoto = customPhoto,
+                                                subjectCutout = subjectCutout,
+                                                artworksByTrackId = artworksByTrackId.toMap(),
+                                                animationPhase = null,
+                                                watermarkBitmap = watermarkBitmap,
+                                                cardIconBitmap = cardIconBitmap,
+                                            )
+                                        }
+                                        val uri = try {
+                                            PosterBitmapAndVideoExporter.savePosterPngToGallery(
+                                                context,
+                                                hd,
+                                                "Aurora_3DDepth_${primaryTrack.id}.png",
+                                            )
+                                        } finally {
+                                            hd.recycle()
+                                        }
+                                        uri ?: throw IllegalStateException("Gagal menyimpan PNG.")
+                                    }.onSuccess {
+                                        statusNotice = "Poster 3D HD 1080p tersimpan di Galeri/Pictures/Aurora!"
+                                    }.onFailure { err ->
+                                        statusNotice = null
+                                        errorNotice = "Gagal simpan PNG: ${err.message}"
+                                    }
+                                    isExporting = false
+                                }
+                            }
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(AuroraColors.Elevated)
+                            .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(15.dp))
+                            .padding(vertical = 13.dp),
+                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Stiker aktif: ${selectedSticker.emoji}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = selectedSticker.inFrontOfSubject,
-                                onClick = {
-                                    scene = scene.copy(
-                                        stickers = scene.stickers.map {
-                                            if (it.id == selectedSticker.id) it.copy(inFrontOfSubject = !it.inFrontOfSubject) else it
-                                        },
-                                    )
-                                },
-                                label = { Text(if (selectedSticker.inFrontOfSubject) "Di Depan Subjek" else "Di Belakang", fontSize = 11.sp) },
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    scene = scene.copy(stickers = scene.stickers.filterNot { it.id == selectedSticker.id })
-                                    selectedStickerId = null
-                                },
-                                label = { Text("Hapus", color = AuroraColors.Rose, fontSize = 11.sp) },
-                            )
-                        }
+                        Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Simpan PNG 1080p", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
-                    DepthSliderRow("Ukuran Emoji", selectedSticker.scale, 0.5f..2.0f, "${(selectedSticker.scale * 100).roundToInt()}%") { v ->
-                        scene = scene.copy(stickers = scene.stickers.map { if (it.id == selectedSticker.id) it.copy(scale = v) else it })
-                    }
-                }
-            }
-        }
 
-        // Export HD PNG & Live Photo Motion MP4
-        item {
-            val primaryTrack = scene.cards.firstOrNull()?.track ?: initialTrack
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(AuroraColors.Surface)
-                    .border(1.dp, AuroraColors.GlassBorder, RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Unduh Poster HD & Foto Live 3D", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Sertakan Klip Audio Lagu Utama", color = Color.White, fontSize = 12.5.sp)
-                    Switch(checked = includeLiveMusic, onCheckedChange = { includeLiveMusic = it })
-                }
-                DepthSliderRow("Durasi Foto Live 3D", clipDuration, 4f..12f, "${clipDuration.roundToInt()} dtk") { clipDuration = it }
-                if (includeLiveMusic) {
-                    DepthSliderRow(
-                        "Mulai Audio (${primaryTrack.title.take(16)})",
-                        clipStart,
-                        0f..primaryTrack.durationSeconds.toFloat().coerceAtLeast(30f),
-                        formatDuration(clipStart.toDouble()),
-                    ) { clipStart = it }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        enabled = !isExporting,
-                        onClick = {
-                            isExporting = true
-                            statusMsg = "Merender PNG 1080p HD..."
-                            scope.launch {
-                                runCatching {
-                                    val hd = withContext(Dispatchers.Default) {
-                                        DepthPosterRenderer.renderDepthCollageBitmap(
+                    // Primary Solid White Button: Unduh Live Photo 3D / Unduh Video MP4
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .auroraTactileClickable(enabled = !isExporting) {
+                                isExporting = true
+                                errorNotice = null
+                                val includeMusic = motionMode == MotionExportMode.VIDEO_MUSIC
+                                statusNotice = if (includeMusic) "Merender Video 3D + Musik (MP4)..." else "Merender Live Photo 3D (MP4)..."
+                                scope.launch {
+                                    runCatching {
+                                        PosterBitmapAndVideoExporter.exportAnimatedDepthLiveMp4(
+                                            context = context,
                                             scene = scene,
                                             aspect = aspect,
                                             customPhoto = customPhoto,
                                             subjectCutout = subjectCutout,
                                             artworksByTrackId = artworksByTrackId.toMap(),
-                                            animationPhase = null,
+                                            audioTrack = primaryTrack,
+                                            clipStartSeconds = clipStart.roundToInt(),
+                                            clipDurationSeconds = clipDuration.roundToInt(),
+                                            includeMusic = includeMusic,
+                                            ytClient = vm.ytClient,
                                         )
+                                    }.onSuccess {
+                                        statusNotice = "Live Photo 3D MP4 tersimpan di Galeri/Movies/Aurora!"
+                                    }.onFailure { err ->
+                                        statusNotice = null
+                                        errorNotice = "Gagal ekspor: ${err.message}"
                                     }
-                                    val uri = try {
-                                        PosterBitmapAndVideoExporter.savePosterPngToGallery(
-                                            context,
-                                            hd,
-                                            "Aurora_3DDepth_${primaryTrack.id}.png",
-                                        )
-                                    } finally {
-                                        hd.recycle()
-                                    }
-                                    uri ?: throw IllegalStateException("Gagal menyimpan PNG.")
-                                }.onSuccess {
-                                    statusMsg = "Poster 3D HD 1080p tersimpan di Galeri/Pictures/Aurora!"
-                                }.onFailure { err ->
-                                    statusMsg = "Gagal simpan PNG: ${err.message}"
+                                    isExporting = false
                                 }
-                                isExporting = false
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        modifier = Modifier.weight(1f),
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(Color.White)
+                            .padding(vertical = 13.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Simpan PNG", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        Icon(
+                            imageVector = if (motionMode == MotionExportMode.LIVE_PHOTO) Icons.Rounded.AutoAwesome else Icons.Rounded.Movie,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (motionMode == MotionExportMode.LIVE_PHOTO) "Unduh Live Photo" else "Unduh Video MP4",
+                            color = Color.Black,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
-                    Button(
-                        enabled = !isExporting,
-                        onClick = {
-                            isExporting = true
-                            statusMsg = "Merender Foto Live 3D Motion MP4..."
-                            scope.launch {
-                                runCatching {
-                                    PosterBitmapAndVideoExporter.exportAnimatedDepthLiveMp4(
-                                        context = context,
-                                        scene = scene,
-                                        aspect = aspect,
-                                        customPhoto = customPhoto,
-                                        subjectCutout = subjectCutout,
-                                        artworksByTrackId = artworksByTrackId.toMap(),
-                                        audioTrack = primaryTrack,
-                                        clipStartSeconds = clipStart.roundToInt(),
-                                        clipDurationSeconds = clipDuration.roundToInt(),
-                                        includeMusic = includeLiveMusic,
-                                        ytClient = vm.ytClient,
-                                    )
-                                }.onSuccess {
-                                    statusMsg = "Foto Live 3D MP4 tersimpan di Galeri/Movies/Aurora!"
-                                }.onFailure { err ->
-                                    statusMsg = "Gagal ekspor Live 3D: ${err.message}"
-                                }
-                                isExporting = false
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = AuroraColors.Mint, contentColor = Color.Black),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isExporting) "Merender..." else "Foto Live 3D", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                    }
-                }
-
-                statusMsg?.let { msg ->
-                    Text(msg, color = AuroraColors.Mint, fontSize = 12.sp)
                 }
             }
         }
@@ -926,18 +1386,18 @@ fun DepthPosterStudioContent(
 }
 
 @Composable
-private fun DepthSliderRow(
+private fun StudioSliderRow(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     valueLabel: String,
     onChange: (Float) -> Unit,
 ) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = AuroraColors.TextSecondary, fontSize = 12.sp)
-            Text(valueLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = AuroraColors.TextSecondary, fontSize = 11.5.sp)
+            Text(valueLabel, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
         }
-        Slider(value = value, valueRange = range, onValueChange = onChange)
+        AuroraSlider(value = value, valueRange = range, onValueChange = onChange, activeTrackColor = Color.White)
     }
 }

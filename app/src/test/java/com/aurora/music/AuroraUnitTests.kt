@@ -19,6 +19,7 @@ import com.aurora.music.model.Track
 import com.aurora.music.model.TrackPlayStat
 import com.aurora.music.model.formatDuration
 import com.aurora.music.player.SmartQueueCurator
+import com.aurora.music.ui.components.LiquidLoupePhysics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -253,5 +254,42 @@ class AuroraUnitTests {
         assertEquals(950.0, merged.totalSecondsListened, 0.1)
         assertEquals(7, merged.statsById["t1"]?.playCount)
         assertEquals(2, merged.localPlaylists.size)
+    }
+
+    @Test
+    fun liquidLoupePhysicsMatchesExactIosGeometryAndSprings() {
+        assertEquals(368f, LiquidLoupePhysics.dockWidthDp(412f), 0.01f)
+        assertEquals(332f, LiquidLoupePhysics.dockWidthDp(360f), 0.01f)
+        assertEquals(16f, LiquidLoupePhysics.bottomMarginDp(16f), 0.01f)
+        assertEquals(42f, LiquidLoupePhysics.bottomMarginDp(48f), 0.01f)
+        assertEquals(114f, LiquidLoupePhysics.LOUPE_BASE_WIDTH_DP, 0.01f)
+        assertEquals(80f, LiquidLoupePhysics.LOUPE_BASE_HEIGHT_DP, 0.01f)
+
+        val physics = LiquidLoupePhysics(initialTabIndex = 0)
+        val cfg = LiquidGlassConfig()
+        physics.updateTrackWidthDp(360f, alwaysShowLens = false)
+        assertEquals(90f, physics.tabWidthDp, 0.01f)
+        assertEquals(0f, physics.posDp, 0.01f)
+
+        // Drag to Tab 2 ("Pustaka") and verify hover callback + spring glide + settle to 0% idle CPU
+        var lastHovered = -1
+        physics.handleDragChanged(45f) { lastHovered = it }
+        physics.handleDragChanged(225f) { lastHovered = it }
+        assertEquals(2, lastHovered)
+        assertTrue(physics.isAnimating)
+
+        // Advance simulation while holding — Loupe morph must inflate toward 1.0
+        repeat(25) { physics.step(1f / 120f, cfg) }
+        assertTrue(physics.clampedMorph > 0.55f)
+        assertTrue(physics.loupeScaleX(cfg.loupePop) > 0.90f)
+
+        // Commit release — must land on Tab 2 and settle cleanly with isAnimating == false
+        var committed = -1
+        physics.handleDragEnded(225f) { committed = it }
+        assertEquals(2, committed)
+        repeat(220) { if (physics.isAnimating) physics.step(1f / 120f, cfg) }
+        assertFalse(physics.isAnimating)
+        assertEquals(180f, physics.posDp, 0.25f)
+        assertEquals(0f, physics.clampedMorph, 0.01f)
     }
 }

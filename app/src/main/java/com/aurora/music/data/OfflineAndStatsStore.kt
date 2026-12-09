@@ -30,6 +30,7 @@ data class PersistedAuroraState(
     val streakDays: Int = 1,
     val lastStreakDate: String = "",
     val totalSecondsListened: Double = 0.0,
+    val autoSyncAccount: Boolean = true,
     val liquidGlass: LiquidGlassConfig = LiquidGlassConfig(),
 )
 

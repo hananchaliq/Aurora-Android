@@ -24,6 +24,7 @@ import com.aurora.music.data.RemoteSyncPayload
 import com.aurora.music.data.SpotifyPreviewResult
 import com.aurora.music.data.YTMusicAuthStore
 import com.aurora.music.data.YTMusicClient
+import com.aurora.music.media.DepthPosterRenderer
 import com.aurora.music.model.AudioEQPreset
 import com.aurora.music.model.AudioEffectTemplate
 import com.aurora.music.model.AudioQuality
@@ -85,7 +86,12 @@ data class AuroraUiState(
     val crossfadeSeconds: Int = 2,
     val sponsorBlockEnabled: Boolean = true,
     val dynamicIslandLyricsEnabled: Boolean = true,
+    val autoSyncAccount: Boolean = true,
+    val autoplayEnabled: Boolean = true,
+    val lyricsTimingOffsetSeconds: Float = 0f,
     val sleepTimerRemainingSeconds: Int? = null,
+    val shuffleToastMessage: String? = null,
+    val sponsorBlockNotice: String? = null,
 
     val lyrics: TrackLyrics? = null,
     val isLoadingLyrics: Boolean = false,
@@ -97,9 +103,11 @@ data class AuroraUiState(
     val homeShelves: List<HomeShelf> = emptyList(),
     val isLoadingHome: Boolean = false,
     val selectedCollection: CollectionDetail? = null,
+    val selectedLocalPlaylist: LocalPlaylist? = null,
     val searchQuery: String = "",
     val searchFilter: SearchFilter = SearchFilter.SONGS,
     val searchResults: SearchResults = SearchResults(),
+    val recentSearches: List<String> = emptyList(),
     val isSearching: Boolean = false,
 
     val ytHistory: List<Track> = emptyList(),
@@ -111,6 +119,7 @@ data class AuroraUiState(
     val history: List<PlayHistoryEntry> = emptyList(),
     val statsById: Map<String, TrackPlayStat> = emptyMap(),
     val streakDays: Int = 1,
+    val listenedToday: Boolean = true,
     val totalMinutesListened: Int = 0,
     val isSyncingCloudVault: Boolean = false,
     val lastCloudSyncAt: Long? = null,
@@ -145,6 +154,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     private var sleepTimerJob: Job? = null
     private var searchJob: Job? = null
     private var cloudSyncPushJob: Job? = null
+    private var toastClearJob: Job? = null
+    private var sponsorNoticeJob: Job? = null
     private var vaultPlaylistId: String? = null
     private var isApplyingRemoteSync = false
 
@@ -162,7 +173,9 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 history = persisted.history,
                 statsById = persisted.statsById,
                 streakDays = persisted.streakDays.coerceAtLeast(1),
+                listenedToday = persisted.lastStreakDate == store.todayKey() || persisted.history.isNotEmpty(),
                 totalMinutesListened = (persisted.totalSecondsListened / 60.0).toInt(),
+                autoSyncAccount = persisted.autoSyncAccount,
                 liquidGlass = persisted.liquidGlass,
             )
         }
@@ -174,6 +187,9 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             listenTogether.state.collect { room ->
                 _uiState.update { it.copy(listenRoom = room) }
             }
+        }
+        viewModelScope.launch {
+            DepthPosterRenderer.ensureAiSubjectModelRequested(application)
         }
         refreshHomeAndAccount()
     }
@@ -253,6 +269,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                             if (!skippedSegments.contains(key) && ct >= seg.startSeconds && ct < seg.endSeconds - 0.5) {
                                 skippedSegments.add(key)
                                 exoPlayer.seekTo((seg.endSeconds * 1000.0).toLong())
+                                showSponsorBlockNotice("Melewati segmen ${seg.category}")
                                 break
                             }
                         }
@@ -302,7 +319,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun scheduleCloudVaultPush() {
-        if (!authStore.getSummary().isSignedIn) return
+        if (!authStore.getSummary().isSignedIn || !_uiState.value.autoSyncAccount) return
         cloudSyncPushJob?.cancel()
         cloudSyncPushJob = viewModelScope.launch {
             delay(8_000L)
@@ -380,6 +397,14 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(selectedCollection = null) }
     }
 
+    fun openLocalPlaylist(playlist: LocalPlaylist) {
+        _uiState.update { it.copy(selectedLocalPlaylist = playlist) }
+    }
+
+    fun closeLocalPlaylist() {
+        _uiState.update { it.copy(selectedLocalPlaylist = null) }
+    }
+
     fun updateSearch(query: String, filter: SearchFilter = _uiState.value.searchFilter) {
         _uiState.update { it.copy(searchQuery = query, searchFilter = filter) }
         searchJob?.cancel()
@@ -389,10 +414,22 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         }
         searchJob = viewModelScope.launch {
             delay(280)
+            val trimmed = query.trim()
             _uiState.update { it.copy(isSearching = true) }
-            val res = ytClient.search(query.trim(), filter)
-            _uiState.update { it.copy(searchResults = res, isSearching = false) }
+            val res = ytClient.search(trimmed, filter)
+            _uiState.update { st ->
+                val updatedRecent = if (res.tracks.isNotEmpty() || res.collections.isNotEmpty()) {
+                    (listOf(trimmed) + st.recentSearches.filterNot { it.equals(trimmed, ignoreCase = true) }).take(10)
+                } else {
+                    st.recentSearches
+                }
+                st.copy(searchResults = res, recentSearches = updatedRecent, isSearching = false)
+            }
         }
+    }
+
+    fun clearRecentSearches() {
+        _uiState.update { it.copy(recentSearches = emptyList()) }
     }
 
     fun playTrack(track: Track, contextQueue: List<Track> = emptyList(), source: QueueSource = QueueSource.HOME) {
@@ -709,6 +746,24 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         loadAndStartTrack(target, forceRefresh = false)
     }
 
+    private fun showShuffleToast(message: String) {
+        toastClearJob?.cancel()
+        _uiState.update { it.copy(shuffleToastMessage = message) }
+        toastClearJob = viewModelScope.launch {
+            delay(2_200L)
+            _uiState.update { it.copy(shuffleToastMessage = null) }
+        }
+    }
+
+    private fun showSponsorBlockNotice(message: String) {
+        sponsorNoticeJob?.cancel()
+        _uiState.update { it.copy(sponsorBlockNotice = message) }
+        sponsorNoticeJob = viewModelScope.launch {
+            delay(2_400L)
+            _uiState.update { it.copy(sponsorBlockNotice = null) }
+        }
+    }
+
     fun cycleShuffleMode() {
         val st = _uiState.value
         val next = when (st.shuffleMode) {
@@ -716,6 +771,12 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             ShuffleMode.STANDARD -> ShuffleMode.SMART
             ShuffleMode.SMART -> ShuffleMode.OFF
         }
+        val toastText = when (next) {
+            ShuffleMode.OFF -> "Urut Asli"
+            ShuffleMode.STANDARD -> "Acak Aktif"
+            ShuffleMode.SMART -> "Acak Pintar ✨ Aktif"
+        }
+        showShuffleToast(toastText)
         val current = st.currentTrack
         if (current == null || originalPlaylistOrder.isEmpty()) {
             _uiState.update { it.copy(shuffleMode = next) }
@@ -881,6 +942,88 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setDynamicIslandLyrics(enabled: Boolean) {
         _uiState.update { it.copy(dynamicIslandLyricsEnabled = enabled) }
+    }
+
+    fun setAutoSyncAccount(enabled: Boolean) {
+        persisted = persisted.copy(autoSyncAccount = enabled)
+        store.save(persisted)
+        _uiState.update { it.copy(autoSyncAccount = enabled) }
+        if (enabled && authStore.getSummary().isSignedIn) {
+            syncCloudVaultNow()
+        }
+    }
+
+    fun setAutoplayEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(autoplayEnabled = enabled) }
+    }
+
+    fun setLyricsTimingOffset(offsetSeconds: Float) {
+        _uiState.update { it.copy(lyricsTimingOffsetSeconds = offsetSeconds.coerceIn(-2.0f, 2.0f)) }
+    }
+
+    fun enqueueNext(track: Track) {
+        val st = _uiState.value
+        if (st.currentTrack == null) {
+            playTrack(track, listOf(track), QueueSource.HOME)
+            return
+        }
+        val mutable = st.queue.toMutableList()
+        val insertAt = (st.currentIndex + 1).coerceIn(0, mutable.size)
+        mutable.add(insertAt, track)
+        _uiState.update { it.copy(queue = mutable) }
+    }
+
+    fun appendToQueue(track: Track) {
+        val st = _uiState.value
+        if (st.currentTrack == null) {
+            playTrack(track, listOf(track), QueueSource.HOME)
+            return
+        }
+        _uiState.update { it.copy(queue = it.queue + track) }
+    }
+
+    fun playShuffled(tracks: List<Track>, source: QueueSource = QueueSource.LIBRARY) {
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
+        _uiState.update { it.copy(shuffleMode = ShuffleMode.STANDARD) }
+        playTrack(shuffled.first(), shuffled, source)
+    }
+
+    fun addTrackToLocalPlaylist(track: Track, playlistId: String) {
+        val next = persisted.localPlaylists.map { pl ->
+            if (pl.id == playlistId && pl.tracks.none { it.id == track.id }) {
+                pl.copy(tracks = pl.tracks + track)
+            } else {
+                pl
+            }
+        }
+        persisted = persisted.copy(localPlaylists = next)
+        store.save(persisted)
+        _uiState.update { st ->
+            val refreshedOpen = st.selectedLocalPlaylist?.let { open ->
+                next.firstOrNull { it.id == open.id } ?: open
+            }
+            st.copy(localPlaylists = next, selectedLocalPlaylist = refreshedOpen)
+        }
+        scheduleCloudVaultPush()
+    }
+
+    fun clearHistory() {
+        persisted = persisted.copy(history = emptyList())
+        store.save(persisted)
+        _uiState.update { it.copy(history = emptyList()) }
+    }
+
+    fun clearAllOfflineDownloads() {
+        persisted.offlineTracks.forEach { store.deleteOfflineFile(it.localPath) }
+        persisted = persisted.copy(offlineTracks = emptyList())
+        store.save(persisted)
+        _uiState.update { it.copy(offlineTracks = emptyList()) }
+    }
+
+    fun exportBackupJson(): String {
+        return kotlinx.serialization.json.Json { prettyPrint = true }
+            .encodeToString(PersistedAuroraState.serializer(), persisted)
     }
 
     fun setQuality(q: AudioQuality) {
@@ -1052,7 +1195,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             lastStreakDate = today,
         )
         store.save(persisted)
-        _uiState.update { it.copy(history = nextHistory, statsById = nextStats, streakDays = computedStreak) }
+        _uiState.update { it.copy(history = nextHistory, statsById = nextStats, streakDays = computedStreak, listenedToday = true) }
         scheduleCloudVaultPush()
     }
 

@@ -882,7 +882,7 @@ fun SettingsScreen(
             if (matches("tentang aurora versi metrolist auvalys auralys")) {
                 item {
                     SettingsSectionCard(title = "Tentang Aurora") {
-                        SettingsInfoRow("Aplikasi", "Aurora v1.2.1 (Android • Liquid Glass)")
+                        SettingsInfoRow("Aplikasi", "Aurora v1.3.0 (Android • Liquid Glass)")
                         AuroraHairlineDivider(startIndent = 16.dp)
                         SettingsInfoRow("Core Engine", "Smart Shuffle ✨ • 3-Device Sync • Strict Lyrics", AuroraColors.Mint)
                         AuroraHairlineDivider(startIndent = 16.dp)

@@ -187,7 +187,7 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
 
     private fun queryLrclibSearch(query: String): List<JsonObject> {
         val url = "https://lrclib.net/api/search?q=${URLEncoder.encode(query, "UTF-8")}"
-        val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.2.0").build()
+        val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.3.0").build()
         return runCatching {
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
@@ -211,7 +211,7 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
                 val qArtist = URLEncoder.encode(cleanArtist, "UTF-8")
                 val dur = durationSeconds.toInt().coerceAtLeast(1)
                 val url = "https://lrclib.net/api/get?track_name=$qTitle&artist_name=$qArtist&duration=$dur"
-                val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.2.0").build()
+                val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.3.0").build()
                 runCatching {
                     httpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
@@ -301,7 +301,7 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
     suspend fun fetchSponsorBlock(videoId: String): List<SponsorBlockSegment> = withContext(Dispatchers.IO) {
         runCatching {
             val url = "https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=[%22music_offtopic%22,%22sponsor%22,%22intro%22,%22outro%22]"
-            val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.2.0").build()
+            val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.3.0").build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray

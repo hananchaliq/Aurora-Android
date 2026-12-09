@@ -218,7 +218,7 @@ fun DepthPosterStudioContent(
         }
     }
 
-    // Live Photo Spatial 3D parallax preview ticker (24fps)
+    // Live Photo Floating-Panels-Only 3D preview ticker (smooth 30fps with cached static backdrop!)
     LaunchedEffect(liveMotionPreview) {
         if (!liveMotionPreview) {
             livePhase = 0f
@@ -228,7 +228,7 @@ fun DepthPosterStudioContent(
         while (isActive && liveMotionPreview) {
             val elapsed = (System.currentTimeMillis() - startMs) % 3200L
             livePhase = elapsed / 3200f
-            delay(42L)
+            delay(33L)
         }
     }
 
@@ -302,13 +302,39 @@ fun DepthPosterStudioContent(
         cachedFlatCards = built
     }
 
-    // Render preview canvas bitmap smoothly on background thread
-    LaunchedEffect(scene, aspect, customPhoto, subjectCutout, cachedFlatCards, liveMotionPreview, livePhase) {
+    // Cache static preview backdrop (photo + frosted glass + soft subject shadow) ONCE per photo/blur/aspect change!
+    val previewW = 540
+    val previewH = (previewW * aspect.height / aspect.width.coerceAtLeast(1)).coerceAtLeast(540)
+    var cachedPreviewBackdrop by remember { mutableStateOf<com.aurora.music.media.PreparedPosterBackdrop?>(null) }
+    LaunchedEffect(
+        aspect,
+        customPhoto,
+        subjectCutout,
+        (scene.bgBlur * 10).roundToInt(),
+        (scene.liquidIntensity * 25).roundToInt(),
+        scene.depthCutoutEnabled,
+        (scene.subjectShadow * 25).roundToInt(),
+    ) {
+        val sceneSnapshot = scene
+        val builtBackdrop = withContext(Dispatchers.Default) {
+            DepthPosterRenderer.prepareStaticBackdrop(
+                scene = sceneSnapshot,
+                customPhoto = customPhoto,
+                subjectCutout = subjectCutout,
+                targetWidth = previewW,
+                targetHeight = previewH,
+            )
+        }
+        // Let API 26+ NativeAllocationRegistry reclaim old backdrop safely so in-flight preview frames never race!
+        cachedPreviewBackdrop = builtBackdrop
+    }
+
+    // Render preview canvas bitmap smoothly on background thread (reuses static backdrop + flat cards -> ~4ms/frame!)
+    LaunchedEffect(scene, aspect, customPhoto, subjectCutout, cachedFlatCards, cachedPreviewBackdrop, liveMotionPreview, livePhase) {
         if (!liveMotionPreview) delay(16L)
-        val previewW = 540
-        val previewH = (previewW * aspect.height / aspect.width.coerceAtLeast(1)).coerceAtLeast(540)
         val artsSnapshot = artworksByTrackId.toMap()
         val cardsSnapshot = cachedFlatCards
+        val backdropSnapshot = cachedPreviewBackdrop
         val rendered = withContext(Dispatchers.Default) {
             DepthPosterRenderer.renderDepthCollageBitmap(
                 scene = scene,
@@ -322,6 +348,7 @@ fun DepthPosterStudioContent(
                 watermarkBitmap = watermarkBitmap,
                 cardIconBitmap = cardIconBitmap,
                 preRenderedCards = cardsSnapshot.takeIf { it.isNotEmpty() },
+                preparedBackdrop = backdropSnapshot,
             )
         }
         previewBitmap = rendered

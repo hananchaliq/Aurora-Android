@@ -3,7 +3,6 @@ package com.aurora.music.ui.screens
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
@@ -1102,7 +1101,7 @@ private fun AuroraLivingScrubber(
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = isDragging,
                 enter = fadeIn() + scaleIn(initialScale = 0.75f),
                 exit = fadeOut() + scaleOut(targetScale = 0.75f),
@@ -1313,7 +1312,7 @@ private fun SyncedLyricsStage(
                     }
                 }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = userPausedAutoScroll && activeIdx in lines.indices,
                     enter = fadeIn() + scaleIn(initialScale = 0.9f),
                     exit = fadeOut() + scaleOut(targetScale = 0.9f),
@@ -1388,7 +1387,7 @@ private fun KaraokeWordHighlightedText(
 
 @Composable
 private fun GuitarChordStage(
-    chordChart: com.aurora.music.data.GuitarChordChart,
+    chordChart: com.aurora.music.data.SongChordChart,
     transpose: Int,
     capo: Int,
     effectiveShift: Int,

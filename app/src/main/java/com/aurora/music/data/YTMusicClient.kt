@@ -39,6 +39,7 @@ data class ResolvedAndroidStream(
     val badge: String,
     val userAgent: String,
     val isOffline: Boolean = false,
+    val mimeType: String = "",
 )
 
 class YTMusicClient(private val authStore: YTMusicAuthStore) {
@@ -66,7 +67,7 @@ class YTMusicClient(private val authStore: YTMusicAuthStore) {
 
     private val webRemix = ClientProfile(
         clientName = "WEB_REMIX",
-        clientVersion = "1.20250212.01.00",
+        clientVersion = "1.20260707.12.00",
         userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
         clientHeaderId = "67",
     )
@@ -94,13 +95,13 @@ class YTMusicClient(private val authStore: YTMusicAuthStore) {
         ),
         ClientProfile(
             clientName = "IOS_PRODUCER",
-            clientVersion = "19.29.1",
-            userAgent = "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+            clientVersion = "0.10",
+            userAgent = "com.google.ios.youtubeproducer/0.10 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)",
             osName = "iPhone",
             osVersion = "17.5.1.21F90",
             deviceMake = "Apple",
             deviceModel = "iPhone16,2",
-            clientHeaderId = "5",
+            clientHeaderId = "92",
         ),
         ClientProfile(
             clientName = "ANDROID_VR",
@@ -375,7 +376,10 @@ class YTMusicClient(private val authStore: YTMusicAuthStore) {
         throw IllegalStateException("Tidak dapat menemukan stream audio untuk lagu ini.")
     }
 
-    suspend fun resolveMp4AudioStream(videoId: String): ResolvedAndroidStream {
+    suspend fun resolveMp4AudioStream(
+        videoId: String,
+        quality: AudioQuality = AudioQuality.BALANCED,
+    ): ResolvedAndroidStream {
         for (profile in streamProfiles) {
             val resolved = runCatching {
                 val data = postInnerTube(
@@ -389,14 +393,14 @@ class YTMusicClient(private val authStore: YTMusicAuthStore) {
                     host = "https://www.youtube.com",
                     useAuth = false,
                 )
-                pickBestAudioFormat(data, AudioQuality.BALANCED, profile.userAgent, requireMp4Aac = true)
+                pickBestAudioFormat(data, quality, profile.userAgent, requireMp4Aac = true)
             }.getOrNull()
 
             if (resolved != null && probeUrlReachable(resolved.streamUrl, profile.userAgent)) {
                 return resolved
             }
         }
-        return resolveAudioStream(videoId, AudioQuality.BALANCED, forceRefresh = false)
+        return resolveAudioStream(videoId, quality, forceRefresh = false)
     }
 
     private fun pickBestAudioFormat(
@@ -439,6 +443,7 @@ class YTMusicClient(private val authStore: YTMusicAuthStore) {
             bitrate = best.third,
             badge = "$codec ${kbps}K • AD-FREE",
             userAgent = userAgent,
+            mimeType = best.second,
         )
     }
 

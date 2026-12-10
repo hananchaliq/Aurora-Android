@@ -192,6 +192,7 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
             track = state.currentTrack,
             lyrics = state.lyrics,
             currentTimeSeconds = state.currentTimeSeconds,
+            lyricsTimingOffsetSeconds = state.lyricsTimingOffsetSeconds,
             onClick = { overlay = ModalOverlay.FULL_PLAYER },
             modifier = Modifier
                 .align(Alignment.TopCenter)

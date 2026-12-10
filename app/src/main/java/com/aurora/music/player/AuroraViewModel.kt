@@ -1,6 +1,7 @@
 package com.aurora.music.player
 
 import android.app.Application
+import android.media.AudioManager
 import android.media.audiofx.Equalizer
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -138,7 +139,10 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     val store = OfflineAndStatsStore(application)
 
     private val exoPlayer: ExoPlayer = AuroraPlayerHolder.getOrCreatePlayer(application)
+    private var playerListener: Player.Listener? = null
     private var equalizer: Equalizer? = null
+    private var attachedAudioSessionId: Int = AudioManager.AUDIO_SESSION_ID_GENERATE
+    private var lastAttemptedEqSessionId: Int = AudioManager.AUDIO_SESSION_ID_GENERATE
 
     private val _uiState = MutableStateFlow(AuroraUiState())
     val uiState: StateFlow<AuroraUiState> = _uiState.asStateFlow()
@@ -156,6 +160,10 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     private var cloudSyncPushJob: Job? = null
     private var toastClearJob: Job? = null
     private var sponsorNoticeJob: Job? = null
+    private var autoplayRadioJob: Job? = null
+    private var crossfadeFadeInJob: Job? = null
+    private var pendingFadeInOnReady = false
+    private var isCrossfadeAttenuated = false
     private var vaultPlaylistId: String? = null
     private var isApplyingRemoteSync = false
 
@@ -164,6 +172,16 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        val restoredBands = if (persisted.eqBandsDb.size == 5) {
+            persisted.eqBandsDb.map { it.coerceIn(-12f, 12f) }
+        } else {
+            AudioEQPreset.FLAT.bandsDb
+        }
+        val restoredReverb = persisted.reverbWet.coerceIn(0f, 0.85f)
+        val restoredRate = persisted.playbackRate.coerceIn(0.65f, 1.5f)
+        val restoredCrossfade = persisted.crossfadeSeconds.coerceIn(0, 8)
+        val restoredLyricsOffset = persisted.lyricsTimingOffsetSeconds.coerceIn(-2.0f, 2.0f)
+
         _uiState.update {
             it.copy(
                 session = authStore.getSummary(),
@@ -177,9 +195,30 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 totalMinutesListened = (persisted.totalSecondsListened / 60.0).toInt(),
                 autoSyncAccount = persisted.autoSyncAccount,
                 liquidGlass = persisted.liquidGlass,
+                quality = persisted.quality,
+                eqPreset = persisted.eqPreset,
+                eqBandsDb = restoredBands,
+                effectTemplate = persisted.effectTemplate,
+                spatial8DEnabled = persisted.spatial8DEnabled,
+                reverbWet = restoredReverb,
+                toneFilterMode = persisted.toneFilterMode,
+                moodPreset = persisted.moodPreset,
+                playbackRate = restoredRate,
+                pitchShiftWithSpeed = persisted.pitchShiftWithSpeed,
+                crossfadeSeconds = restoredCrossfade,
+                sponsorBlockEnabled = persisted.sponsorBlockEnabled,
+                dynamicIslandLyricsEnabled = persisted.dynamicIslandLyricsEnabled,
+                autoplayEnabled = persisted.autoplayEnabled,
+                lyricsTimingOffsetSeconds = restoredLyricsOffset,
             )
         }
 
+        applyRestoredAudioSettingsToEngine(
+            spatial8D = persisted.spatial8DEnabled,
+            reverbWet = restoredReverb,
+            toneFilterMode = persisted.toneFilterMode,
+        )
+        applyPlaybackSpeedAndPitch()
         bindPlayerListener()
         initEqualizerSafe()
         startProgressTicker()
@@ -194,9 +233,31 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         refreshHomeAndAccount()
     }
 
+    @OptIn(UnstableApi::class)
+    private fun applyRestoredAudioSettingsToEngine(
+        spatial8D: Boolean,
+        reverbWet: Float,
+        toneFilterMode: AudioToneFilterMode,
+    ) {
+        AuroraPlayerHolder.spatialProcessor.updateDSP(
+            spatial8D = spatial8D,
+            reverb = reverbWet,
+            toneFilter = toneFilterMode,
+        )
+    }
+
     private fun bindPlayerListener() {
-        exoPlayer.addListener(object : Player.Listener {
+        playerListener?.let { exoPlayer.removeListener(it) }
+        val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    initEqualizerSafe()
+                    if (pendingFadeInOnReady) {
+                        startCrossfadeFadeIn()
+                    }
+                } else if (!exoPlayer.playWhenReady) {
+                    resetCrossfadeVolume()
+                }
                 _uiState.update { it.copy(isPlaying = isPlaying) }
                 if (!isApplyingRemoteSync) {
                     listenTogether.broadcastIfHost(
@@ -217,10 +278,25 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                     initEqualizerSafe()
+                    if (exoPlayer.isPlaying && pendingFadeInOnReady) {
+                        startCrossfadeFadeIn()
+                    }
                 } else if (playbackState == Player.STATE_ENDED) {
-                    if (_uiState.value.repeatMode == RepeatMode.ONE) {
+                    val st = _uiState.value
+                    if (st.repeatMode == RepeatMode.ONE) {
+                        if (st.crossfadeSeconds > 0) {
+                            crossfadeFadeInJob?.cancel()
+                            pendingFadeInOnReady = true
+                            isCrossfadeAttenuated = true
+                            exoPlayer.volume = 0.15f
+                        } else {
+                            resetCrossfadeVolume()
+                        }
                         exoPlayer.seekTo(0)
                         exoPlayer.playWhenReady = true
+                        if (exoPlayer.isPlaying && pendingFadeInOnReady) {
+                            startCrossfadeFadeIn()
+                        }
                     } else {
                         nextTrack(fromAutoAdvance = true)
                     }
@@ -228,6 +304,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                resetCrossfadeVolume()
                 _uiState.update {
                     it.copy(
                         isLoadingStream = false,
@@ -236,20 +313,62 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
-        })
+        }
+        playerListener = listener
+        exoPlayer.addListener(listener)
+    }
+
+    private fun resetCrossfadeVolume() {
+        crossfadeFadeInJob?.cancel()
+        crossfadeFadeInJob = null
+        pendingFadeInOnReady = false
+        isCrossfadeAttenuated = false
+        if (exoPlayer.volume != 1.0f) {
+            exoPlayer.volume = 1.0f
+        }
+    }
+
+    private fun startCrossfadeFadeIn() {
+        crossfadeFadeInJob?.cancel()
+        pendingFadeInOnReady = false
+        isCrossfadeAttenuated = true
+        exoPlayer.volume = 0.15f
+        crossfadeFadeInJob = viewModelScope.launch {
+            val steps = 14
+            val stepDelayMs = 50L
+            for (i in 1..steps) {
+                delay(stepDelayMs)
+                if (!exoPlayer.isPlaying) {
+                    exoPlayer.volume = 1.0f
+                    isCrossfadeAttenuated = false
+                    return@launch
+                }
+                val t = i.toFloat() / steps.toFloat()
+                exoPlayer.volume = 0.15f + 0.85f * t
+            }
+            exoPlayer.volume = 1.0f
+            isCrossfadeAttenuated = false
+        }
     }
 
     @OptIn(UnstableApi::class)
     private fun initEqualizerSafe() {
-        if (equalizer != null) return
         val sessionId = exoPlayer.audioSessionId
-        if (sessionId <= 0) return
+        if (sessionId == AudioManager.AUDIO_SESSION_ID_GENERATE || sessionId <= 0) return
+        if (equalizer != null && attachedAudioSessionId == sessionId) return
+        if (lastAttemptedEqSessionId == sessionId) return
+        lastAttemptedEqSessionId = sessionId
+        runCatching { equalizer?.release() }
+        equalizer = null
+        attachedAudioSessionId = AudioManager.AUDIO_SESSION_ID_GENERATE
         runCatching {
             equalizer = Equalizer(0, sessionId).apply { enabled = true }
+            attachedAudioSessionId = sessionId
             applyEqBands(_uiState.value.eqBandsDb)
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun startProgressTicker() {
         viewModelScope.launch {
             while (isActive) {
@@ -258,6 +377,14 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 delay(tickMs)
                 val latest = _uiState.value
                 if (!latest.isSeeking && latest.currentTrack != null) {
+                    val sid = exoPlayer.audioSessionId
+                    if (sid != AudioManager.AUDIO_SESSION_ID_GENERATE &&
+                        sid > 0 &&
+                        sid != attachedAudioSessionId &&
+                        sid != lastAttemptedEqSessionId
+                    ) {
+                        initEqualizerSafe()
+                    }
                     val ct = (exoPlayer.currentPosition / 1000.0).coerceAtLeast(0.0)
                     val dur = (exoPlayer.duration / 1000.0).takeIf { it > 0.0 } ?: latest.durationSeconds
                     _uiState.update { it.copy(currentTimeSeconds = ct, durationSeconds = dur) }
@@ -268,10 +395,32 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                             val key = "${seg.startSeconds}-${seg.endSeconds}"
                             if (!skippedSegments.contains(key) && ct >= seg.startSeconds && ct < seg.endSeconds - 0.5) {
                                 skippedSegments.add(key)
+                                resetCrossfadeVolume()
                                 exoPlayer.seekTo((seg.endSeconds * 1000.0).toLong())
                                 showSponsorBlockNotice("Melewati segmen ${seg.category}")
                                 break
                             }
+                        }
+                    }
+
+                    // Smooth crossfade volume ramp over final crossfadeSeconds when next track / repeat / autoplay is active
+                    if (latest.isPlaying && crossfadeFadeInJob?.isActive != true && !pendingFadeInOnReady) {
+                        val hasNext = latest.currentIndex in 0 until (latest.queue.size - 1)
+                        val canCrossfade = shouldCrossfadeOut(
+                            crossfadeSeconds = latest.crossfadeSeconds,
+                            hasNextInQueue = hasNext,
+                            repeatMode = latest.repeatMode,
+                            autoplayEnabled = latest.autoplayEnabled,
+                            durationSeconds = dur,
+                        )
+                        val remaining = (dur - ct).coerceAtLeast(0.0)
+                        if (canCrossfade && remaining <= latest.crossfadeSeconds.toDouble()) {
+                            val targetVol = computeCrossfadeOutVolume(remaining, latest.crossfadeSeconds)
+                            exoPlayer.volume = targetVol
+                            isCrossfadeAttenuated = targetVol < 0.999f
+                        } else if (isCrossfadeAttenuated) {
+                            exoPlayer.volume = 1.0f
+                            isCrossfadeAttenuated = false
                         }
                     }
 
@@ -475,11 +624,11 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
+        autoplayRadioJob?.cancel()
         loadAndStartTrack(track, forceRefresh = false)
 
-        if ((source == QueueSource.SEARCH && st.shuffleMode != ShuffleMode.OFF) ||
-            st.shuffleMode == ShuffleMode.SMART ||
-            nextQueue.size <= 2
+        if (st.shuffleMode == ShuffleMode.SMART ||
+            (st.autoplayEnabled && ((source == QueueSource.SEARCH && st.shuffleMode != ShuffleMode.OFF) || nextQueue.size <= 2))
         ) {
             hydrateSmartQueueTail(track, source)
         }
@@ -530,10 +679,23 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     @OptIn(UnstableApi::class)
-    private fun loadAndStartTrack(track: Track, forceRefresh: Boolean, initialSeekMs: Long? = null) {
+    private fun loadAndStartTrack(
+        track: Track,
+        forceRefresh: Boolean,
+        initialSeekMs: Long? = null,
+        fadeInFromCrossfade: Boolean = false,
+    ) {
         val gen = ++playGeneration
         sponsorSegments = emptyList()
         skippedSegments.clear()
+        if (fadeInFromCrossfade && _uiState.value.crossfadeSeconds > 0) {
+            crossfadeFadeInJob?.cancel()
+            pendingFadeInOnReady = true
+            isCrossfadeAttenuated = true
+            exoPlayer.volume = 0.15f
+        } else {
+            resetCrossfadeVolume()
+        }
         recordHistory(track)
 
         viewModelScope.launch {
@@ -564,7 +726,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                         .setMediaMetadata(metadata)
                         .build()
                     exoPlayer.setMediaItem(item)
-                    _uiState.update { it.copy(streamBadge = "OFFLINE M4A • AD-FREE") }
+                    val offlineCodec = if (offlineRecord.localPath.endsWith(".webm", ignoreCase = true)) "OFFLINE OPUS" else "OFFLINE M4A"
+                    _uiState.update { it.copy(streamBadge = "$offlineCodec • AD-FREE") }
                 } else {
                     val stream = ytClient.resolveAudioStream(track.id, _uiState.value.quality, forceRefresh)
                     if (gen != playGeneration) return@launch
@@ -594,6 +757,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 throw ce
             } catch (e: Exception) {
                 if (gen == playGeneration) {
+                    resetCrossfadeVolume()
                     _uiState.update {
                         it.copy(
                             isLoadingStream = false,
@@ -614,8 +778,12 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (exoPlayer.isPlaying) {
+            resetCrossfadeVolume()
             exoPlayer.pause()
         } else {
+            if (!pendingFadeInOnReady) {
+                resetCrossfadeVolume()
+            }
             if (exoPlayer.playbackState == Player.STATE_IDLE) {
                 loadAndStartTrack(track, forceRefresh = true)
             } else {
@@ -625,10 +793,13 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun retryCurrentStream() {
+        autoplayRadioJob?.cancel()
+        resetCrossfadeVolume()
         _uiState.value.currentTrack?.let { loadAndStartTrack(it, forceRefresh = true) }
     }
 
     fun beginSeek(previewSeconds: Double) {
+        resetCrossfadeVolume()
         if (!_uiState.value.isSeeking) {
             seekResumePlaying = exoPlayer.isPlaying || _uiState.value.isPlaying
         }
@@ -641,6 +812,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun commitSeek(targetSeconds: Double) {
+        resetCrossfadeVolume()
         val dur = _uiState.value.durationSeconds.coerceAtLeast(1.0)
         val clamped = targetSeconds.coerceIn(0.0, (dur - 0.25).coerceAtLeast(0.0))
         val shouldResume = seekResumePlaying || _uiState.value.isPlaying || exoPlayer.playWhenReady
@@ -657,6 +829,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelSeek() {
+        resetCrossfadeVolume()
         seekResumePlaying = false
         _uiState.update { it.copy(isSeeking = false) }
     }
@@ -667,6 +840,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun seekAndPlay(targetSeconds: Double) {
         val track = _uiState.value.currentTrack ?: return
+        resetCrossfadeVolume()
         val dur = _uiState.value.durationSeconds.coerceAtLeast(1.0)
         val clamped = targetSeconds.coerceIn(0.0, (dur - 0.25).coerceAtLeast(0.0))
         val targetMs = (clamped * 1000.0).toLong()
@@ -685,13 +859,29 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     fun nextTrack(fromAutoAdvance: Boolean = false) {
         val st = _uiState.value
         if (st.queue.isEmpty()) return
+        if (!fromAutoAdvance) {
+            autoplayRadioJob?.cancel()
+            resetCrossfadeVolume()
+        }
         var nextIdx = st.currentIndex + 1
         if (nextIdx >= st.queue.size) {
             if (st.repeatMode == RepeatMode.ALL) {
                 nextIdx = 0
             } else if (!fromAutoAdvance) {
                 nextIdx = 0
+            } else if (st.autoplayEnabled) {
+                val seed = st.currentTrack
+                if (seed != null) {
+                    continueWithAutoplayRadio(seed)
+                    return
+                }
+                resetCrossfadeVolume()
+                exoPlayer.playWhenReady = false
+                exoPlayer.pause()
+                return
             } else {
+                resetCrossfadeVolume()
+                exoPlayer.playWhenReady = false
                 exoPlayer.pause()
                 return
             }
@@ -707,10 +897,76 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 translatedLines = null,
             )
         }
-        loadAndStartTrack(target, forceRefresh = false)
+        loadAndStartTrack(
+            track = target,
+            forceRefresh = false,
+            fadeInFromCrossfade = fromAutoAdvance && st.crossfadeSeconds > 0,
+        )
+    }
+
+    private fun continueWithAutoplayRadio(seed: Track) {
+        val expectedGen = playGeneration
+        autoplayRadioJob?.cancel()
+        autoplayRadioJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingStream = true) }
+            val radio = ytClient.getNext(seed.id, seed.playlistId)
+            if (expectedGen != playGeneration) return@launch
+            val st = _uiState.value
+            if (!st.autoplayEnabled || st.currentTrack?.id != seed.id) {
+                resetCrossfadeVolume()
+                if (!st.autoplayEnabled) {
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.pause()
+                }
+                _uiState.update { it.copy(isLoadingStream = false) }
+                return@launch
+            }
+            val existingIds = st.queue.map { it.id }.toSet()
+            val curated = SmartQueueCurator.curateNextTracks(
+                SmartQueueCurator.CurateContext(
+                    seed = seed,
+                    radioCandidates = radio,
+                    ytMusicHistory = st.ytHistory,
+                    likedTrackIDs = st.likedTracks.map { it.id }.toSet(),
+                    localRecent = st.history.map { it.track },
+                    recentlyPlayedSessionIDs = recentlyPlayedSessionIds,
+                ),
+                limit = 20,
+            ).filterNot { existingIds.contains(it.id) }
+
+            if (curated.isEmpty()) {
+                resetCrossfadeVolume()
+                exoPlayer.playWhenReady = false
+                exoPlayer.pause()
+                _uiState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+                return@launch
+            }
+
+            val nextIdx = st.queue.size
+            val nextTarget = curated.first()
+            _uiState.update {
+                it.copy(
+                    currentTrack = nextTarget,
+                    queue = it.queue + curated,
+                    currentIndex = nextIdx,
+                    smartInjectedTrackIds = it.smartInjectedTrackIds + curated.map { c -> c.id },
+                    currentTimeSeconds = 0.0,
+                    durationSeconds = nextTarget.durationSeconds,
+                    translateLang = LyricsTranslateLang.OFF,
+                    translatedLines = null,
+                )
+            }
+            loadAndStartTrack(
+                track = nextTarget,
+                forceRefresh = false,
+                fadeInFromCrossfade = st.crossfadeSeconds > 0,
+            )
+        }
     }
 
     fun previousTrack() {
+        autoplayRadioJob?.cancel()
+        resetCrossfadeVolume()
         if (_uiState.value.currentTimeSeconds > 3.5) {
             commitSeek(0.0)
             return
@@ -733,6 +989,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun jumpToQueueIndex(index: Int) {
+        autoplayRadioJob?.cancel()
+        resetCrossfadeVolume()
         val st = _uiState.value
         val target = st.queue.getOrNull(index) ?: return
         _uiState.update {
@@ -841,15 +1099,22 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEqPreset(preset: AudioEQPreset) {
-        applyEqBands(preset.bandsDb)
         _uiState.update { it.copy(eqPreset = preset, eqBandsDb = preset.bandsDb) }
+        persisted = persisted.copy(eqPreset = preset, eqBandsDb = preset.bandsDb)
+        store.save(persisted)
+        initEqualizerSafe()
+        applyEqBands(preset.bandsDb)
     }
 
     fun setEqBand(index: Int, db: Float) {
         val next = _uiState.value.eqBandsDb.toMutableList()
         if (index in next.indices) next[index] = db.coerceIn(-12f, 12f)
-        applyEqBands(next)
-        _uiState.update { it.copy(eqPreset = AudioEQPreset.CUSTOM, eqBandsDb = next) }
+        val immutableNext = next.toList()
+        _uiState.update { it.copy(eqPreset = AudioEQPreset.CUSTOM, eqBandsDb = immutableNext) }
+        persisted = persisted.copy(eqPreset = AudioEQPreset.CUSTOM, eqBandsDb = immutableNext)
+        store.save(persisted)
+        initEqualizerSafe()
+        applyEqBands(immutableNext)
     }
 
     private fun applyEqBands(bandsDb: List<Float>) {
@@ -866,7 +1131,6 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
 
     @OptIn(UnstableApi::class)
     fun applyEffectTemplate(template: AudioEffectTemplate) {
-        applyEqBands(template.bandsDb)
         AuroraPlayerHolder.spatialProcessor.updateDSP(
             spatial8D = template.spatial8D,
             reverb = template.reverbWet,
@@ -884,6 +1148,19 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 toneFilterMode = template.toneFilter,
             )
         }
+        persisted = persisted.copy(
+            effectTemplate = template,
+            eqPreset = template.eqPreset,
+            eqBandsDb = template.bandsDb,
+            playbackRate = template.playbackRate,
+            pitchShiftWithSpeed = template.pitchShift,
+            spatial8DEnabled = template.spatial8D,
+            reverbWet = template.reverbWet,
+            toneFilterMode = template.toneFilter,
+        )
+        store.save(persisted)
+        initEqualizerSafe()
+        applyEqBands(template.bandsDb)
         applyPlaybackSpeedAndPitch()
     }
 
@@ -891,6 +1168,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     fun setSpatial8D(enabled: Boolean) {
         val st = _uiState.value
         AuroraPlayerHolder.spatialProcessor.updateDSP(enabled, st.reverbWet, st.toneFilterMode)
+        persisted = persisted.copy(spatial8DEnabled = enabled)
+        store.save(persisted)
         _uiState.update { it.copy(spatial8DEnabled = enabled) }
     }
 
@@ -899,6 +1178,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         val clamped = wet.coerceIn(0f, 0.85f)
         val st = _uiState.value
         AuroraPlayerHolder.spatialProcessor.updateDSP(st.spatial8DEnabled, clamped, st.toneFilterMode)
+        persisted = persisted.copy(reverbWet = clamped)
+        store.save(persisted)
         _uiState.update { it.copy(reverbWet = clamped) }
     }
 
@@ -906,10 +1187,18 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     fun setToneFilterMode(mode: AudioToneFilterMode) {
         val st = _uiState.value
         AuroraPlayerHolder.spatialProcessor.updateDSP(st.spatial8DEnabled, st.reverbWet, mode)
+        persisted = persisted.copy(toneFilterMode = mode)
+        store.save(persisted)
         _uiState.update { it.copy(toneFilterMode = mode) }
     }
 
     fun setMoodPreset(mood: PlaybackMoodPreset) {
+        persisted = persisted.copy(
+            moodPreset = mood,
+            playbackRate = mood.rate,
+            pitchShiftWithSpeed = mood.pitchShift,
+        )
+        store.save(persisted)
         _uiState.update {
             it.copy(moodPreset = mood, playbackRate = mood.rate, pitchShiftWithSpeed = mood.pitchShift)
         }
@@ -917,11 +1206,16 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setPlaybackRate(rate: Float) {
-        _uiState.update { it.copy(playbackRate = rate.coerceIn(0.65f, 1.5f)) }
+        val clamped = rate.coerceIn(0.65f, 1.5f)
+        persisted = persisted.copy(playbackRate = clamped)
+        store.save(persisted)
+        _uiState.update { it.copy(playbackRate = clamped) }
         applyPlaybackSpeedAndPitch()
     }
 
     fun setPitchShift(enabled: Boolean) {
+        persisted = persisted.copy(pitchShiftWithSpeed = enabled)
+        store.save(persisted)
         _uiState.update { it.copy(pitchShiftWithSpeed = enabled) }
         applyPlaybackSpeedAndPitch()
     }
@@ -933,14 +1227,24 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setCrossfadeSeconds(sec: Int) {
-        _uiState.update { it.copy(crossfadeSeconds = sec.coerceIn(0, 8)) }
+        val clamped = sec.coerceIn(0, 8)
+        if (clamped == 0) {
+            resetCrossfadeVolume()
+        }
+        persisted = persisted.copy(crossfadeSeconds = clamped)
+        store.save(persisted)
+        _uiState.update { it.copy(crossfadeSeconds = clamped) }
     }
 
     fun setSponsorBlockEnabled(enabled: Boolean) {
+        persisted = persisted.copy(sponsorBlockEnabled = enabled)
+        store.save(persisted)
         _uiState.update { it.copy(sponsorBlockEnabled = enabled) }
     }
 
     fun setDynamicIslandLyrics(enabled: Boolean) {
+        persisted = persisted.copy(dynamicIslandLyricsEnabled = enabled)
+        store.save(persisted)
         _uiState.update { it.copy(dynamicIslandLyricsEnabled = enabled) }
     }
 
@@ -954,11 +1258,16 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setAutoplayEnabled(enabled: Boolean) {
+        persisted = persisted.copy(autoplayEnabled = enabled)
+        store.save(persisted)
         _uiState.update { it.copy(autoplayEnabled = enabled) }
     }
 
     fun setLyricsTimingOffset(offsetSeconds: Float) {
-        _uiState.update { it.copy(lyricsTimingOffsetSeconds = offsetSeconds.coerceIn(-2.0f, 2.0f)) }
+        val clamped = offsetSeconds.coerceIn(-2.0f, 2.0f)
+        persisted = persisted.copy(lyricsTimingOffsetSeconds = clamped)
+        store.save(persisted)
+        _uiState.update { it.copy(lyricsTimingOffsetSeconds = clamped) }
     }
 
     fun enqueueNext(track: Track) {
@@ -1028,6 +1337,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setQuality(q: AudioQuality) {
         ytClient.clearStreamCache()
+        persisted = persisted.copy(quality = q)
+        store.save(persisted)
         _uiState.update { it.copy(quality = q) }
     }
 
@@ -1045,6 +1356,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 rem--
                 _uiState.update { it.copy(sleepTimerRemainingSeconds = rem) }
             }
+            resetCrossfadeVolume()
             exoPlayer.pause()
             _uiState.update { it.copy(sleepTimerRemainingSeconds = null, isPlaying = false) }
         }
@@ -1164,10 +1476,14 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             }
             val currentSec = exoPlayer.currentPosition / 1000.0
             if (kotlin.math.abs(currentSec - payload.currentTimeSeconds) > 1.8) {
+                resetCrossfadeVolume()
                 exoPlayer.seekTo((payload.currentTimeSeconds * 1000.0).toLong())
             }
             if (payload.isPlaying && !exoPlayer.isPlaying) exoPlayer.play()
-            if (!payload.isPlaying && exoPlayer.isPlaying) exoPlayer.pause()
+            if (!payload.isPlaying && exoPlayer.isPlaying) {
+                resetCrossfadeVolume()
+                exoPlayer.pause()
+            }
         } finally {
             isApplyingRemoteSync = false
         }
@@ -1233,8 +1549,41 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        playerListener?.let { exoPlayer.removeListener(it) }
+        playerListener = null
+        autoplayRadioJob?.cancel()
+        resetCrossfadeVolume()
         listenTogether.leaveRoom()
         runCatching { equalizer?.release() }
+        equalizer = null
+        attachedAudioSessionId = AudioManager.AUDIO_SESSION_ID_GENERATE
+        lastAttemptedEqSessionId = AudioManager.AUDIO_SESSION_ID_GENERATE
         super.onCleared()
+    }
+
+    companion object {
+        internal fun shouldCrossfadeOut(
+            crossfadeSeconds: Int,
+            hasNextInQueue: Boolean,
+            repeatMode: RepeatMode,
+            autoplayEnabled: Boolean,
+            durationSeconds: Double,
+        ): Boolean {
+            if (crossfadeSeconds <= 0) return false
+            if (durationSeconds <= crossfadeSeconds + 2.0) return false
+            return hasNextInQueue || repeatMode != RepeatMode.OFF || autoplayEnabled
+        }
+
+        internal fun computeCrossfadeOutVolume(
+            remainingSeconds: Double,
+            crossfadeSeconds: Int,
+            minVolume: Float = 0.12f,
+        ): Float {
+            if (crossfadeSeconds <= 0) return 1.0f
+            val window = crossfadeSeconds.toDouble()
+            if (remainingSeconds >= window) return 1.0f
+            val ratio = (remainingSeconds / window).coerceIn(0.0, 1.0).toFloat()
+            return (minVolume + (1.0f - minVolume) * ratio).coerceIn(minVolume, 1.0f)
+        }
     }
 }

@@ -6,6 +6,11 @@ import com.aurora.music.model.SponsorBlockSegment
 import com.aurora.music.model.Track
 import com.aurora.music.model.TrackLyrics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -187,7 +192,7 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
 
     private fun queryLrclibSearch(query: String): List<JsonObject> {
         val url = "https://lrclib.net/api/search?q=${URLEncoder.encode(query, "UTF-8")}"
-        val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.3.0").build()
+        val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.4.0").build()
         return runCatching {
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
@@ -211,7 +216,7 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
                 val qArtist = URLEncoder.encode(cleanArtist, "UTF-8")
                 val dur = durationSeconds.toInt().coerceAtLeast(1)
                 val url = "https://lrclib.net/api/get?track_name=$qTitle&artist_name=$qArtist&duration=$dur"
-                val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.3.0").build()
+                val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.4.0").build()
                 runCatching {
                     httpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
@@ -301,7 +306,7 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
     suspend fun fetchSponsorBlock(videoId: String): List<SponsorBlockSegment> = withContext(Dispatchers.IO) {
         runCatching {
             val url = "https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=[%22music_offtopic%22,%22sponsor%22,%22intro%22,%22outro%22]"
-            val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.3.0").build()
+            val req = Request.Builder().url(url).header("User-Agent", "AuroraMusic/1.4.0").build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray
@@ -343,12 +348,16 @@ class LyricsAndSpotifyService(private val httpClient: OkHttpClient) {
         SpotifyPreviewResult(title, seeds)
     }
 
-    suspend fun matchSpotifySeeds(seeds: List<SpotifyTrackSeed>, ytClient: YTMusicClient): List<Track> {
-        val matched = mutableListOf<Track>()
-        for (seed in seeds.take(60)) {
-            val res = ytClient.search("${seed.title} ${seed.artist}", SearchFilter.SONGS)
-            res.tracks.firstOrNull()?.let { matched.add(it) }
+    suspend fun matchSpotifySeeds(seeds: List<SpotifyTrackSeed>, ytClient: YTMusicClient): List<Track> =
+        coroutineScope {
+            val semaphore = Semaphore(4)
+            seeds.take(60).map { seed ->
+                async {
+                    semaphore.withPermit {
+                        val res = ytClient.search("${seed.title} ${seed.artist}", SearchFilter.SONGS)
+                        res.tracks.firstOrNull()
+                    }
+                }
+            }.awaitAll().filterNotNull().distinctBy { it.id }
         }
-        return matched.distinctBy { it.id }
-    }
 }

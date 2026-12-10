@@ -1,32 +1,51 @@
 package com.aurora.music
 
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
 import com.aurora.music.data.AuroraCloudSync
 import com.aurora.music.data.GuitarChordService
 import com.aurora.music.data.LrcParser
 import com.aurora.music.data.LyricsAndSpotifyService
 import com.aurora.music.data.MP4DurationNormalizer
+import com.aurora.music.data.OfflineAndStatsStore
 import com.aurora.music.data.PersistedAuroraState
 import com.aurora.music.data.YTMusicClient
+import com.aurora.music.model.AudioEQPreset
 import com.aurora.music.model.AudioEffectTemplate
+import com.aurora.music.model.AudioQuality
+import com.aurora.music.model.AudioToneFilterMode
 import com.aurora.music.model.DepthLayoutPreset
 import com.aurora.music.model.DepthPosterScene
 import com.aurora.music.model.LiquidGlassConfig
 import com.aurora.music.model.LocalPlaylist
 import com.aurora.music.model.LyricLine
+import com.aurora.music.model.PlaybackMoodPreset
 import com.aurora.music.model.PosterAspect
 import com.aurora.music.model.PosterTemplate
+import com.aurora.music.model.RepeatMode
 import com.aurora.music.model.Track
+import com.aurora.music.model.TrackLyrics
 import com.aurora.music.model.TrackPlayStat
 import com.aurora.music.model.formatDuration
+import com.aurora.music.player.AuroraSpatialAudioProcessor
+import com.aurora.music.player.AuroraViewModel
 import com.aurora.music.player.SmartQueueCurator
 import com.aurora.music.ui.components.LiquidLoupePhysics
+import com.aurora.music.ui.components.resolveDynamicIslandLyricLine
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
 
 class AuroraUnitTests {
 
@@ -291,5 +310,152 @@ class AuroraUnitTests {
         assertFalse(physics.isAnimating)
         assertEquals(180f, physics.posDp, 0.25f)
         assertEquals(0f, physics.clampedMorph, 0.01f)
+    }
+
+    @Test
+    fun persistedStateBackwardCompatibilityAudioFxRoundTripAndAtomicSave() {
+        val json = Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+            prettyPrint = false
+        }
+
+        // Legacy v1.3.0 payload missing all v1.4.0 AudioFX & playback preference keys
+        val legacyJson = """
+            {
+              "streakDays": 9,
+              "lastStreakDate": "2026-12-09",
+              "totalSecondsListened": 1840.5,
+              "autoSyncAccount": false,
+              "unknownFutureKey": "ignored"
+            }
+        """.trimIndent()
+        val legacy = json.decodeFromString<PersistedAuroraState>(legacyJson)
+        assertEquals(9, legacy.streakDays)
+        assertFalse(legacy.autoSyncAccount)
+        assertEquals(AudioQuality.HIGH, legacy.quality)
+        assertEquals(AudioEQPreset.FLAT, legacy.eqPreset)
+        assertEquals(listOf(0f, 0f, 0f, 0f, 0f), legacy.eqBandsDb)
+        assertEquals(AudioEffectTemplate.ORIGINAL, legacy.effectTemplate)
+        assertFalse(legacy.spatial8DEnabled)
+        assertEquals(0f, legacy.reverbWet, 0.001f)
+        assertEquals(AudioToneFilterMode.OFF, legacy.toneFilterMode)
+        assertEquals(PlaybackMoodPreset.NORMAL, legacy.moodPreset)
+        assertEquals(1.0f, legacy.playbackRate, 0.001f)
+        assertFalse(legacy.pitchShiftWithSpeed)
+        assertEquals(2, legacy.crossfadeSeconds)
+        assertTrue(legacy.sponsorBlockEnabled)
+        assertTrue(legacy.dynamicIslandLyricsEnabled)
+        assertTrue(legacy.autoplayEnabled)
+        assertEquals(0f, legacy.lyricsTimingOffsetSeconds, 0.001f)
+
+        // Full v1.4.0 AudioFX + playback settings round-trip
+        val customized = PersistedAuroraState(
+            quality = AudioQuality.DATA_SAVER,
+            eqPreset = AudioEQPreset.CUSTOM,
+            eqBandsDb = listOf(5.5f, 2.0f, -1.5f, 3.0f, 4.5f),
+            effectTemplate = AudioEffectTemplate.SLOWED_REVERB,
+            spatial8DEnabled = true,
+            reverbWet = 0.44f,
+            toneFilterMode = AudioToneFilterMode.LOFI,
+            moodPreset = PlaybackMoodPreset.SLOWED,
+            playbackRate = 0.85f,
+            pitchShiftWithSpeed = true,
+            crossfadeSeconds = 5,
+            sponsorBlockEnabled = false,
+            dynamicIslandLyricsEnabled = false,
+            autoplayEnabled = false,
+            lyricsTimingOffsetSeconds = -0.75f,
+        )
+        val encoded = json.encodeToString(customized)
+        val decoded = json.decodeFromString<PersistedAuroraState>(encoded)
+        assertEquals(customized, decoded)
+
+        // Atomic write creates target cleanly, updates it, and leaves no stray .tmp file
+        val tempDir = Files.createTempDirectory("aurora_atomic_test").toFile()
+        try {
+            val stateFile = File(tempDir, "aurora_state_v1.json")
+            OfflineAndStatsStore.writeTextAtomically(stateFile, """{"streakDays":1}""")
+            assertTrue(stateFile.exists())
+            assertFalse(File(tempDir, "aurora_state_v1.json.tmp").exists())
+            OfflineAndStatsStore.writeTextAtomically(stateFile, encoded)
+            assertEquals(customized, json.decodeFromString<PersistedAuroraState>(stateFile.readText()))
+            assertFalse(File(tempDir, "aurora_state_v1.json.tmp").exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+
+        // Offline audio format detection for .m4a vs .webm
+        assertTrue(OfflineAndStatsStore.isMp4AudioFormat("audio/mp4; codecs=\"mp4a.40.2\"", "AAC 128K • AD-FREE"))
+        assertFalse(OfflineAndStatsStore.isMp4AudioFormat("audio/webm; codecs=\"opus\"", "OPUS 160K • AD-FREE"))
+        assertFalse(OfflineAndStatsStore.isMp4AudioFormat("", "OPUS 160K • AD-FREE"))
+        assertTrue(OfflineAndStatsStore.isMp4AudioFormat("", "AAC 128K • AD-FREE"))
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun dspSoftLimiterMonoReverbCrossfadeAndDynamicIslandOffset() {
+        // 1. Soft-clipping tanh safety limiter: linear below knee, smoothly bounded inside (-1, 1) above knee
+        assertEquals(0.45f, AuroraSpatialAudioProcessor.softLimitSample(0.45f), 0.0001f)
+        assertEquals(-0.80f, AuroraSpatialAudioProcessor.softLimitSample(-0.80f), 0.0001f)
+        val modPos = AuroraSpatialAudioProcessor.softLimitSample(1.10f)
+        assertTrue(modPos > 0.95f && modPos < 0.995f)
+        val modNeg = AuroraSpatialAudioProcessor.softLimitSample(-1.10f)
+        assertTrue(modNeg < -0.95f && modNeg > -0.995f)
+        val highPos = AuroraSpatialAudioProcessor.softLimitSample(3.5f)
+        assertTrue(highPos > 0.90f && highPos < 1.0f)
+        val highNeg = AuroraSpatialAudioProcessor.softLimitSample(-3.5f)
+        assertTrue(highNeg < -0.90f && highNeg > -1.0f)
+        assertEquals(0f, AuroraSpatialAudioProcessor.softLimitSample(Float.NaN), 0.0001f)
+        assertEquals(0f, AuroraSpatialAudioProcessor.softLimitSample(Float.POSITIVE_INFINITY), 0.0001f)
+        assertTrue(AuroraSpatialAudioProcessor.floatToPcm16(5.0f) <= Short.MAX_VALUE)
+        assertTrue(AuroraSpatialAudioProcessor.floatToPcm16(-5.0f) >= Short.MIN_VALUE)
+
+        // 2. Mono reverb tail verification on AuroraSpatialAudioProcessor
+        val processor = AuroraSpatialAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(44100, 1, C.ENCODING_PCM_16BIT))
+        processor.flush()
+        processor.updateDSP(spatial8D = false, reverb = 0.55f, toneFilter = AudioToneFilterMode.OFF)
+
+        val totalSamples = 2048
+        val inputBuf = ByteBuffer.allocate(totalSamples * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until totalSamples) {
+            val sample = if (i < 16) 24000.toShort() else 0.toShort()
+            inputBuf.putShort(sample)
+        }
+        inputBuf.flip()
+        processor.queueInput(inputBuf)
+        val outBuf = processor.output.order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(totalSamples * 2, outBuf.remaining())
+        var tailEnergy = 0L
+        for (i in 0 until totalSamples) {
+            val s = outBuf.short.toInt()
+            if (i >= 1100) {
+                tailEnergy += kotlin.math.abs(s)
+            }
+        }
+        assertTrue("Expected audible mono reverb tail after comb delay", tailEnergy > 0L)
+
+        // 3. Dynamic Island lyrics resolution honors lyricsTimingOffsetSeconds identically to FullPlayerScreen
+        val track = Track("trk1", "Test Song", "Test Artist", durationSeconds = 180.0)
+        val lyrics = TrackLyrics(
+            lines = LrcParser.parseLRC("[00:05.00]Baris 1\n[00:10.00]Baris 2\n[00:15.00]Baris 3"),
+            isSynced = true,
+            source = "LRCLIB Synced",
+        )
+        assertEquals("Baris 1", resolveDynamicIslandLyricLine(track, lyrics, currentTimeSeconds = 9.0, lyricsTimingOffsetSeconds = 0f))
+        assertEquals("Baris 2", resolveDynamicIslandLyricLine(track, lyrics, currentTimeSeconds = 9.0, lyricsTimingOffsetSeconds = 1.5f))
+        assertEquals("Baris 1", resolveDynamicIslandLyricLine(track, lyrics, currentTimeSeconds = 10.5, lyricsTimingOffsetSeconds = -1.5f))
+        assertEquals("Baris 1", resolveDynamicIslandLyricLine(track, lyrics, currentTimeSeconds = 0.5, lyricsTimingOffsetSeconds = -2.0f))
+
+        // 4. Crossfade gating & smooth ramp curve
+        assertFalse(AuroraViewModel.shouldCrossfadeOut(0, hasNextInQueue = true, RepeatMode.OFF, autoplayEnabled = true, durationSeconds = 180.0))
+        assertFalse(AuroraViewModel.shouldCrossfadeOut(4, hasNextInQueue = false, RepeatMode.OFF, autoplayEnabled = false, durationSeconds = 180.0))
+        assertFalse(AuroraViewModel.shouldCrossfadeOut(4, hasNextInQueue = true, RepeatMode.OFF, autoplayEnabled = true, durationSeconds = 5.0))
+        assertTrue(AuroraViewModel.shouldCrossfadeOut(4, hasNextInQueue = false, RepeatMode.OFF, autoplayEnabled = true, durationSeconds = 180.0))
+        assertTrue(AuroraViewModel.shouldCrossfadeOut(4, hasNextInQueue = false, RepeatMode.ONE, autoplayEnabled = false, durationSeconds = 180.0))
+        assertEquals(1.0f, AuroraViewModel.computeCrossfadeOutVolume(remainingSeconds = 5.0, crossfadeSeconds = 4), 0.001f)
+        assertEquals(0.56f, AuroraViewModel.computeCrossfadeOutVolume(remainingSeconds = 2.0, crossfadeSeconds = 4), 0.01f)
+        assertEquals(0.12f, AuroraViewModel.computeCrossfadeOutVolume(remainingSeconds = 0.0, crossfadeSeconds = 4), 0.001f)
     }
 }

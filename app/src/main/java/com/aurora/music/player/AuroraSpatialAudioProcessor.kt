@@ -8,8 +8,10 @@ import com.aurora.music.model.AudioToneFilterMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tanh
 
 /**
  * Real-time ExoPlayer 16-bit PCM DSP processor powering Auralys-style audio effects on Android:
@@ -237,10 +239,8 @@ class AuroraSpatialAudioProcessor : BaseAudioProcessor() {
                     if (lfoPhase > 2.0 * PI) lfoPhase -= 2.0 * PI
                 }
 
-                val sL = (l * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                val sR = (r * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                out.putShort(sL)
-                out.putShort(sR)
+                out.putShort(floatToPcm16(l))
+                out.putShort(floatToPcm16(r))
             }
             while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
         } else {
@@ -253,13 +253,51 @@ class AuroraSpatialAudioProcessor : BaseAudioProcessor() {
                     z2L = b2 * x - a2 * fx
                     x = if (mode == AudioToneFilterMode.LOFI) x * 0.25f + fx * 1.18f else fx
                 }
-                val outS = (x * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                out.putShort(outS)
+                if (wet > 0.005f) {
+                    var rev = 0f
+                    for (c in 0 until 4) {
+                        val buf = combL[c]
+                        val idx = combIdxL[c]
+                        val y = buf[idx]
+                        dampL[c] = y * (1f - dampCoeff) + dampL[c] * dampCoeff
+                        buf[idx] = x * 0.42f + dampL[c] * fb
+                        combIdxL[c] = if (idx + 1 >= buf.size) 0 else idx + 1
+                        rev += y
+                    }
+                    x = x * dry + rev * 0.26f * wet
+                }
+                out.putShort(floatToPcm16(x))
             }
             while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
         }
 
         inputBuffer.order(inOrder)
         out.flip()
+    }
+
+    companion object {
+        private const val LIMITER_KNEE = 0.85f
+        private const val LIMITER_HEADROOM = 0.145f
+        private const val LIMITER_CEILING = LIMITER_KNEE + LIMITER_HEADROOM
+
+        /**
+         * C1-continuous knee tanh soft-clipping safety limiter.
+         * Transparent for |sample| <= 0.85, smoothly saturates via tanh up to the 0.995 ceiling above the knee
+         * so stacked Bass/Lo-Fi/Reverb/8D effects never hard-clip when quantized to 16-bit PCM.
+         */
+        internal fun softLimitSample(sample: Float): Float {
+            if (!sample.isFinite()) return 0f
+            val absSample = abs(sample)
+            if (absSample <= LIMITER_KNEE) return sample
+            val excess = (absSample - LIMITER_KNEE) / LIMITER_HEADROOM
+            val limited = (LIMITER_KNEE + LIMITER_HEADROOM * tanh(excess.toDouble()).toFloat())
+                .coerceAtMost(LIMITER_CEILING)
+            return if (sample < 0f) -limited else limited
+        }
+
+        internal fun floatToPcm16(sample: Float): Short {
+            val limited = softLimitSample(sample)
+            return (limited * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
     }
 }

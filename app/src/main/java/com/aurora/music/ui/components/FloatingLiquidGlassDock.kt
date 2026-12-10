@@ -102,22 +102,36 @@ enum class AuroraTab(val index: Int, val defaultLabel: String, val icon: ImageVe
     PROFILE(3, "Kamu", Icons.Rounded.Person),
 }
 
+internal fun resolveDynamicIslandLyricLine(
+    track: Track,
+    lyrics: TrackLyrics?,
+    currentTimeSeconds: Double,
+    lyricsTimingOffsetSeconds: Float = 0f,
+): String {
+    if (lyrics == null || lyrics.lines.isEmpty()) return track.title
+    val adjustedTime = (currentTimeSeconds + lyricsTimingOffsetSeconds).coerceAtLeast(0.0)
+    val idx = if (lyrics.isSynced) LrcParser.findActiveIndex(lyrics.lines, adjustedTime) else 0
+    return lyrics.lines.getOrNull(idx.coerceAtLeast(0))?.text ?: track.title
+}
+
 @Composable
 fun DynamicIslandLyricsPill(
     visible: Boolean,
     track: Track?,
     lyrics: TrackLyrics?,
     currentTimeSeconds: Double,
+    lyricsTimingOffsetSeconds: Float = 0f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!visible || track == null) return
-    val activeLine = remember(lyrics, currentTimeSeconds, track) {
-        if (lyrics == null || lyrics.lines.isEmpty()) track.title
-        else {
-            val idx = if (lyrics.isSynced) LrcParser.findActiveIndex(lyrics.lines, currentTimeSeconds) else 0
-            lyrics.lines.getOrNull(idx.coerceAtLeast(0))?.text ?: track.title
-        }
+    val activeLine = remember(lyrics, currentTimeSeconds, lyricsTimingOffsetSeconds, track) {
+        resolveDynamicIslandLyricLine(
+            track = track,
+            lyrics = lyrics,
+            currentTimeSeconds = currentTimeSeconds,
+            lyricsTimingOffsetSeconds = lyricsTimingOffsetSeconds,
+        )
     }
 
     Row(

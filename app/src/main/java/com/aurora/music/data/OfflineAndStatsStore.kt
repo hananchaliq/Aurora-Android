@@ -1,11 +1,15 @@
 package com.aurora.music.data
 
 import android.content.Context
+import com.aurora.music.model.AudioEQPreset
+import com.aurora.music.model.AudioEffectTemplate
 import com.aurora.music.model.AudioQuality
+import com.aurora.music.model.AudioToneFilterMode
 import com.aurora.music.model.LiquidGlassConfig
 import com.aurora.music.model.LocalPlaylist
 import com.aurora.music.model.OfflineTrackRecord
 import com.aurora.music.model.PlayHistoryEntry
+import com.aurora.music.model.PlaybackMoodPreset
 import com.aurora.music.model.Track
 import com.aurora.music.model.TrackPlayStat
 import kotlinx.coroutines.Dispatchers
@@ -15,9 +19,14 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.Request
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @Serializable
 data class PersistedAuroraState(
@@ -32,13 +41,34 @@ data class PersistedAuroraState(
     val totalSecondsListened: Double = 0.0,
     val autoSyncAccount: Boolean = true,
     val liquidGlass: LiquidGlassConfig = LiquidGlassConfig(),
+    val quality: AudioQuality = AudioQuality.HIGH,
+    val eqPreset: AudioEQPreset = AudioEQPreset.FLAT,
+    val eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val effectTemplate: AudioEffectTemplate = AudioEffectTemplate.ORIGINAL,
+    val spatial8DEnabled: Boolean = false,
+    val reverbWet: Float = 0f,
+    val toneFilterMode: AudioToneFilterMode = AudioToneFilterMode.OFF,
+    val moodPreset: PlaybackMoodPreset = PlaybackMoodPreset.NORMAL,
+    val playbackRate: Float = 1.0f,
+    val pitchShiftWithSpeed: Boolean = false,
+    val crossfadeSeconds: Int = 2,
+    val sponsorBlockEnabled: Boolean = true,
+    val dynamicIslandLyricsEnabled: Boolean = true,
+    val autoplayEnabled: Boolean = true,
+    val lyricsTimingOffsetSeconds: Float = 0f,
 )
 
 class OfflineAndStatsStore(private val context: Context) {
-    private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        prettyPrint = false
+    }
     private val stateFile = File(context.filesDir, "aurora_state_v1.json")
     private val offlineDir = File(context.filesDir, "offline_audio").apply { mkdirs() }
-    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val pendingState = AtomicReference<PersistedAuroraState?>(null)
+    private val writeScheduled = AtomicBoolean(false)
 
     fun load(): PersistedAuroraState {
         if (!stateFile.exists()) return PersistedAuroraState()
@@ -50,9 +80,27 @@ class OfflineAndStatsStore(private val context: Context) {
     }
 
     fun save(state: PersistedAuroraState) {
-        val snapshot = runCatching { json.encodeToString(state) }.getOrNull() ?: return
+        pendingState.set(state)
+        schedulePendingWrite()
+    }
+
+    private fun schedulePendingWrite() {
+        if (!writeScheduled.compareAndSet(false, true)) return
         ioExecutor.execute {
-            runCatching { stateFile.writeText(snapshot) }
+            try {
+                while (true) {
+                    val latest = pendingState.getAndSet(null) ?: break
+                    runCatching {
+                        val snapshot = json.encodeToString(latest)
+                        writeTextAtomically(stateFile, snapshot)
+                    }
+                }
+            } finally {
+                writeScheduled.set(false)
+                if (pendingState.get() != null) {
+                    schedulePendingWrite()
+                }
+            }
         }
     }
 
@@ -65,33 +113,96 @@ class OfflineAndStatsStore(private val context: Context) {
         quality: AudioQuality,
         ytClient: YTMusicClient,
     ): OfflineTrackRecord = withContext(Dispatchers.IO) {
-        val stream = ytClient.resolveAudioStream(track.id, quality, forceRefresh = false)
+        val stream = ytClient.resolveMp4AudioStream(track.id, quality)
         val safeId = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        val destFile = File(offlineDir, "$safeId.m4a")
         val req = Request.Builder()
             .url(stream.streamUrl)
             .header("User-Agent", stream.userAgent)
             .build()
 
-        ytClient.httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("Gagal mengunduh file audio (${resp.code})")
-            val body = resp.body ?: throw IllegalStateException("Stream audio kosong")
-            destFile.outputStream().use { out -> body.byteStream().copyTo(out) }
+        var isMp4 = isMp4AudioFormat(stream.mimeType, stream.badge)
+        val tempFile = File(offlineDir, "$safeId.download.tmp")
+        try {
+            ytClient.httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("Gagal mengunduh file audio (${resp.code})")
+                val contentType = resp.header("Content-Type").orEmpty()
+                val effectiveMime = stream.mimeType.ifBlank { contentType }
+                isMp4 = isMp4AudioFormat(effectiveMime, stream.badge)
+                val body = resp.body ?: throw IllegalStateException("Stream audio kosong")
+                tempFile.outputStream().use { out -> body.byteStream().copyTo(out) }
+            }
+
+            val ext = if (isMp4) "m4a" else "webm"
+            val staleExt = if (isMp4) "webm" else "m4a"
+            val destFile = File(offlineDir, "$safeId.$ext")
+            moveFileAtomically(tempFile, destFile)
+            runCatching { File(offlineDir, "$safeId.$staleExt").delete() }
+
+            // Normalize fragmented MP4 duration ONLY when the file is actually MP4/M4A
+            if (isMp4) {
+                MP4DurationNormalizer.normalizeFile(destFile)
+            }
+
+            OfflineTrackRecord(
+                id = track.id,
+                track = track,
+                localPath = destFile.absolutePath,
+                fileSizeBytes = destFile.length(),
+                downloadedAt = System.currentTimeMillis(),
+            )
+        } finally {
+            if (tempFile.exists()) {
+                runCatching { tempFile.delete() }
+            }
         }
-
-        // Normalize fragmented MP4 duration so ExoPlayer reports exact 1.0x length
-        MP4DurationNormalizer.normalizeFile(destFile)
-
-        OfflineTrackRecord(
-            id = track.id,
-            track = track,
-            localPath = destFile.absolutePath,
-            fileSizeBytes = destFile.length(),
-            downloadedAt = System.currentTimeMillis(),
-        )
     }
 
     fun deleteOfflineFile(localPath: String) {
         runCatching { File(localPath).delete() }
+    }
+
+    companion object {
+        internal fun isMp4AudioFormat(mimeType: String, badge: String = ""): Boolean {
+            val mime = mimeType.lowercase(Locale.US)
+            if (mime.contains("webm") || mime.contains("opus") || mime.contains("ogg")) return false
+            if (mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")) return true
+            return !badge.contains("OPUS", ignoreCase = true)
+        }
+
+        internal fun moveFileAtomically(source: File, target: File) {
+            try {
+                Files.move(
+                    source.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Exception) {
+                try {
+                    Files.move(
+                        source.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: Exception) {
+                    if (!source.renameTo(target)) {
+                        source.copyTo(target, overwrite = true)
+                        runCatching { source.delete() }
+                    }
+                }
+            }
+        }
+
+        internal fun writeTextAtomically(target: File, content: String) {
+            val parent = target.parentFile ?: File(".")
+            if (!parent.exists()) parent.mkdirs()
+            val tmpFile = File(parent, "${target.name}.tmp")
+            tmpFile.outputStream().use { fos ->
+                fos.write(content.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            moveFileAtomically(tmpFile, target)
+        }
     }
 }

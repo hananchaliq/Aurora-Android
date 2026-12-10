@@ -131,10 +131,12 @@ data class YTMusicSessionSummary(
 enum class ShuffleMode { OFF, STANDARD, SMART }
 enum class RepeatMode { OFF, ALL, ONE }
 enum class QueueSource { HOME, SEARCH, PLAYLIST, LIBRARY }
+@Serializable
 enum class AudioQuality { HIGH, BALANCED, DATA_SAVER }
 enum class SearchFilter { SONGS, PLAYLISTS, ALBUMS, ARTISTS }
 enum class LyricsTranslateLang { OFF, ID, EN }
 
+@Serializable
 enum class AudioEQPreset(val label: String, val bandsDb: List<Float>) {
     FLAT("Flat", listOf(0f, 0f, 0f, 0f, 0f)),
     BASS_BOOST("Bass Boost", listOf(6.5f, 4.0f, 0.5f, 1.0f, 2.0f)),
@@ -146,6 +148,7 @@ enum class AudioEQPreset(val label: String, val bandsDb: List<Float>) {
     CUSTOM("Kustom", listOf(0f, 0f, 0f, 0f, 0f)),
 }
 
+@Serializable
 enum class PlaybackMoodPreset(val label: String, val rate: Float, val pitchShift: Boolean) {
     ULTRA_SLOWED("Ultra Slowed", 0.78f, true),
     SLOWED("Slowed", 0.87f, true),
@@ -154,12 +157,14 @@ enum class PlaybackMoodPreset(val label: String, val rate: Float, val pitchShift
     NIGHTCORE("Nightcore", 1.24f, true),
 }
 
+@Serializable
 enum class AudioToneFilterMode(val label: String) {
     OFF("Off"),
     LOFI("Lo-Fi"),
     UNDERWATER("Underwater"),
 }
 
+@Serializable
 enum class AudioEffectTemplate(
     val label: String,
     val subtitle: String,

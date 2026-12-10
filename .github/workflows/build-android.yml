@@ -1,4 +1,4 @@
-name: Build Aurora-Android v1.3.0 APK
+name: Build Aurora-Android v1.4.0 APK
 
 on:
   push:
@@ -30,26 +30,57 @@ jobs:
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Build Debug APK (Sideload-Ready)
-        run: gradle assembleDebug --stacktrace
+      - name: Decode Optional Release Keystore
+        env:
+          AURORA_KEYSTORE_BASE64: ${{ secrets.AURORA_KEYSTORE_BASE64 }}
+          AURORA_KEYSTORE_PATH_SECRET: ${{ secrets.AURORA_KEYSTORE_PATH }}
+        run: |
+          if [ -n "${AURORA_KEYSTORE_BASE64:-}" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/aurora-release.keystore"
+            printf '%s' "$AURORA_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            echo "AURORA_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "Decoded release keystore into RUNNER_TEMP."
+          elif [ -n "${AURORA_KEYSTORE_PATH_SECRET:-}" ]; then
+            echo "AURORA_KEYSTORE_PATH=${AURORA_KEYSTORE_PATH_SECRET}" >> "$GITHUB_ENV"
+          else
+            echo "AURORA_KEYSTORE_BASE64 not configured; release build will fall back to debug signingConfig."
+          fi
 
-      - name: Copy Versioned APK
+      - name: Build Signed R8 Release APK
+        env:
+          AURORA_KEYSTORE_PASSWORD: ${{ secrets.AURORA_KEYSTORE_PASSWORD }}
+          AURORA_KEY_ALIAS: ${{ secrets.AURORA_KEY_ALIAS }}
+          AURORA_KEY_PASSWORD: ${{ secrets.AURORA_KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Clean Up Temporary Keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/aurora-release.keystore"
+
+      - name: Copy Versioned Release APK & Generate SHA-256
         run: |
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/Aurora-Android-v1.3.0.apk
-          ls -lh artifacts/Aurora-Android-v1.3.0.apk
+          cp app/build/outputs/apk/release/app-release.apk artifacts/Aurora-Android-v1.4.0.apk
+          (cd artifacts && sha256sum Aurora-Android-v1.4.0.apk > Aurora-Android-v1.4.0.apk.sha256)
+          ls -lh artifacts/Aurora-Android-v1.4.0.apk artifacts/Aurora-Android-v1.4.0.apk.sha256
+          cat artifacts/Aurora-Android-v1.4.0.apk.sha256
 
-      - name: Upload Aurora-Android v1.3.0 APK
+      - name: Upload Aurora-Android v1.4.0 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Android-v1.3.0
-          path: artifacts/Aurora-Android-v1.3.0.apk
+          name: Aurora-Android-v1.4.0
+          path: |
+            artifacts/Aurora-Android-v1.4.0.apk
+            artifacts/Aurora-Android-v1.4.0.apk.sha256
 
-      - name: Attach APK to GitHub Release
+      - name: Attach Release APK & SHA-256 to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.3.0' }}
-          name: Aurora Android v1.3.0
-          files: artifacts/Aurora-Android-v1.3.0.apk
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          name: Aurora Android v1.4.0
+          files: |
+            artifacts/Aurora-Android-v1.4.0.apk
+            artifacts/Aurora-Android-v1.4.0.apk.sha256
           generate_release_notes: true

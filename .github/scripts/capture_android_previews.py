@@ -64,7 +64,7 @@ def tap_text(patterns, exact=False, min_y=0, max_y=9999):
             if matched:
                 box = parse_center(node.attrib.get("bounds"))
                 if box and min_y <= box[1] <= max_y:
-                    print(f"TAP '{pat}' -> ({box[0]}, {box[1]}) [text='{txt}', desc='{desc}']", flush=True)
+                    print(f"TAP '{pat}' -> ({box[0]}, {box[1]})", flush=True)
                     adb(f"shell input tap {box[0]} {box[1]}")
                     return True
     return False
@@ -85,89 +85,64 @@ adb("shell appops set com.aurora.music SYSTEM_ALERT_WINDOW allow")
 adb("shell pm grant com.aurora.music android.permission.POST_NOTIFICATIONS")
 
 adb("shell monkey -p com.aurora.music -c android.intent.category.LAUNCHER 1")
-time.sleep(10)
-
-# 1. Beranda
-screencap("01_beranda.png")
+time.sleep(9)
 
 dock_y = int(H * 0.925)
 
-# 2. Cari + Spotify Dual-Source
+# Go to Cari tab
 if not tap_text(["Cari"], exact=True, min_y=int(H * 0.78)):
     adb(f"shell input tap {int(W * 0.375)} {dock_y}")
-time.sleep(3)
-tap_text(["Spotify"], exact=True, max_y=int(H * 0.55))
-time.sleep(2)
-if tap_text(["Cari lagu", "Cari di", "Telusuri", "Search"], max_y=int(H * 0.35)):
-    time.sleep(1)
-    adb("shell input text 'Blinding%sLights'")
-    adb("shell input keyevent 66")
-    time.sleep(5)
-    adb("shell input keyevent 4")
-    time.sleep(1.5)
-screencap("02_cari_spotify.png")
-
-# Tap first search result to start real playback
-played = False
-root = dump_ui()
-if root is not None:
-    for node in root.iter("node"):
-        txt = (node.attrib.get("text") or "").strip()
-        box = parse_center(node.attrib.get("bounds"))
-        if box and int(H * 0.30) <= box[1] <= int(H * 0.65) and len(txt) >= 5 and txt.lower() not in ("semua", "yt music", "spotify", "pencarian", "cari"):
-            print(f"TAP TRACK '{txt}' -> ({box[0]}, {box[1]})", flush=True)
-            adb(f"shell input tap {box[0]} {box[1]}")
-            played = True
-            break
-time.sleep(5)
-
-# 3. Pustaka (Library & Custom Playlists)
-if not tap_text(["Pustaka"], exact=True, min_y=int(H * 0.78)):
-    adb(f"shell input tap {int(W * 0.625)} {dock_y}")
-time.sleep(3)
-screencap("03_pustaka_playlist.png")
-
-# 4. Kamu / Profil (Sync V2, Streak, Shortcuts)
-if not tap_text(["Kamu", "Profil"], exact=True, min_y=int(H * 0.78)):
-    adb(f"shell input tap {int(W * 0.875)} {dock_y}")
-time.sleep(3)
-screencap("04_kamu_profil.png")
-
-# 5. Pengaturan (Dynamic Island Sistem + Storage Cap)
-if tap_text(["Pengaturan"], max_y=int(H * 0.45)):
-    time.sleep(2.5)
-    screencap("05_pengaturan_di.png")
-    adb(f"shell input swipe {W // 2} {int(H * 0.75)} {W // 2} {int(H * 0.28)} 350")
-    time.sleep(1.5)
-    screencap("05b_pengaturan_storage.png")
-    adb("shell input keyevent 4")
-    time.sleep(1.5)
-
-# 6. Full Player
-if not played:
-    if not tap_text(["Beranda"], exact=True, min_y=int(H * 0.78)):
-        adb(f"shell input tap {int(W * 0.125)} {dock_y}")
-    time.sleep(3)
-    adb(f"shell input tap {int(W * 0.25)} {int(H * 0.55)}")
-    time.sleep(5)
-
-adb(f"shell input tap {int(W * 0.40)} {int(H * 0.825)}")
 time.sleep(2.5)
-screencap("06_player.png")
 
-# 7. Poster 3D / Live Photo Studio
-if tap_text(["Poster 3D", "Live Photo"], min_y=int(H * 0.55)):
+# Tap Search input explicitly at top bar (45% W, 9% H) and type Blinding Lights
+adb(f"shell input tap {int(W * 0.45)} {int(H * 0.09)}")
+time.sleep(1.2)
+adb("shell input text 'Blinding%sLights'")
+adb("shell input keyevent 66")
+time.sleep(5)
+# Hide soft keyboard cleanly
+adb("shell input keyevent 111")
+time.sleep(1.5)
+# Tap Spotify pill
+if not tap_text(["Spotify"], max_y=int(H * 0.30)):
+    adb(f"shell input tap {int(W * 0.55)} {int(H * 0.215)}")
+time.sleep(5)
+screencap("02_cari_spotify_results.png")
+
+# Tap first Spotify track result (~34% H) to start playback!
+adb(f"shell input tap {int(W * 0.42)} {int(H * 0.34)}")
+time.sleep(7)
+
+# Capture Beranda WITH active mini-player + lit Streak!
+if not tap_text(["Beranda"], exact=True, min_y=int(H * 0.78)):
+    adb(f"shell input tap {int(W * 0.125)} {dock_y}")
+time.sleep(3)
+screencap("01b_beranda_playing_streak.png")
+
+# Tap Mini Player right above dock (~82% H) to open Full Player!
+adb(f"shell input tap {int(W * 0.42)} {int(H * 0.82)}")
+time.sleep(3)
+screencap("06_full_player.png")
+
+# Tap Lirik tab in Full Player if present
+if tap_text(["Lirik"], exact=True, min_y=int(H * 0.50)):
     time.sleep(3)
+    screencap("06b_full_player_lyrics.png")
+    tap_text(["Sampul", "Cover", "Pemutar"], min_y=int(H * 0.50))
+    time.sleep(1.5)
+
+# Tap Poster 3D button in Full Player
+if tap_text(["Poster 3D", "Live Photo"], min_y=int(H * 0.50)):
+    time.sleep(3.5)
     screencap("07_live_photo_studio.png")
     adb("shell input keyevent 4")
     time.sleep(1.5)
 
-# 8. Listen Together via deep link
-adb("shell am start -a android.intent.action.VIEW -d 'aurora-sync://listen?room=AUR-DEMO' com.aurora.music")
-time.sleep(3)
-screencap("08_listen_together.png")
-
-# 9. Home Screen -> Real System Dynamic Island overlay floating outside app
+# Press HOME while song is playing -> capture REAL System Dynamic Island floating on Android Home Screen!
 adb("shell input keyevent 3")
-time.sleep(2.5)
+time.sleep(3)
 screencap("09_dynamic_island_home.png")
+# Tap the Dynamic Island pill at top center (50% W, 3.8% H) to expand it!
+adb(f"shell input tap {int(W * 0.50)} {int(H * 0.038)}")
+time.sleep(2)
+screencap("09b_dynamic_island_expanded.png")

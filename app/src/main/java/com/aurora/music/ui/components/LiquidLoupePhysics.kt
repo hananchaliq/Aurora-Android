@@ -331,8 +331,8 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         morphVel = morphVelNext.toFloat()
         morph += morphVel * dt
 
-        // 3. Velocity-Driven Jelly Squash & Stretch Spring (WhatsApp iOS droplet elasticity)
-        val desiredSquash = min(0.30, (speed / 1380.0) * jelly.toDouble())
+        // 3. Velocity-Driven Jelly Squash & Stretch Spring
+        val desiredSquash = min(0.26, (speed / 1550.0) * jelly.toDouble())
         val squashVelNext = (squashVel + (desiredSquash - squash) * 300.0 * dt) * exp(-19.0 * dt)
         squashVel = squashVelNext.toFloat()
         squash += squashVel * dt

@@ -551,7 +551,7 @@ fun LiquidGlassSettingsScreen(state: AuroraUiState, vm: AuroraViewModel, onClose
                     GlassSliderRow("Saturation", "${cfg.saturation.roundToInt()}%", cfg.saturation, 100f..220f) { v ->
                         vm.updateLiquidGlass { it.copy(saturation = v) }
                     }
-                    GlassSliderRow("Ukuran Keluar Lensa (Pop)", String.format(Locale.US, "%.2fx", cfg.loupePop), cfg.loupePop, 0.95f..1.35f) { v ->
+                    GlassSliderRow("Ukuran Keluar Lensa (Pop)", String.format(Locale.US, "%.2fx", cfg.loupePop), cfg.loupePop, 0.95f..1.25f) { v ->
                         vm.updateLiquidGlass { it.copy(loupePop = v) }
                     }
                     GlassSliderRow("Elastisitas Jelly Motion", String.format(Locale.US, "%.2f", cfg.jelly), cfg.jelly, 0f..2.0f) { v ->

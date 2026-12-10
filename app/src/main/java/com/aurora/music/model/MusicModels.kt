@@ -460,14 +460,14 @@ data class DepthPosterScene(
 
 @Serializable
 data class LiquidGlassConfig(
-    val refraction: Float = 18f,
-    val chromatic: Float = 10f,
-    val bezelWidth: Float = 26f,
+    val refraction: Float = 13f,
+    val chromatic: Float = 6f,
+    val bezelWidth: Float = 20f,
     val barBlur: Float = 7f,
-    val tintOpacity: Float = 36f,
+    val tintOpacity: Float = 38f,
     val saturation: Float = 220f,
-    val loupePop: Float = 1.18f,
-    val jelly: Float = 0.85f,
+    val loupePop: Float = 1.06f,
+    val jelly: Float = 0.70f,
     val alwaysShowLens: Boolean = false,
     val overLight: Boolean = false,
     val labels: List<String> = listOf("Beranda", "Cari", "Pustaka", "Kamu"),

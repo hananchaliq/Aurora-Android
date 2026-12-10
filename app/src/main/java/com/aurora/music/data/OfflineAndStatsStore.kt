@@ -79,7 +79,17 @@ class OfflineAndStatsStore(private val context: Context) {
         return runCatching {
             val loaded = json.decodeFromString<PersistedAuroraState>(stateFile.readText())
             val validOffline = loaded.offlineTracks.filter { File(it.localPath).exists() }
-            loaded.copy(offlineTracks = validOffline)
+            val lg = loaded.liquidGlass
+            val migratedLg = if (lg.refraction == 18f && lg.chromatic == 10f && lg.bezelWidth == 26f && lg.loupePop == 1.18f) {
+                LiquidGlassConfig(
+                    alwaysShowLens = lg.alwaysShowLens,
+                    overLight = lg.overLight,
+                    labels = lg.labels,
+                )
+            } else {
+                lg
+            }
+            loaded.copy(offlineTracks = validOffline, liquidGlass = migratedLg)
         }.getOrElse { PersistedAuroraState() }
     }
 

@@ -787,9 +787,9 @@ private fun FloatingLiquidGlassNavBar(
     var barWidthPx by remember { mutableFloatStateOf(0f) }
     var barHeightPx by remember { mutableFloatStateOf(0f) }
 
-    val inactiveColor = if (config.overLight) Color(0x8F0F172A) else Color.White.copy(alpha = 0.58f)
+    val inactiveColor = if (config.overLight) Color(0x8F0F172A) else Color.White.copy(alpha = 0.64f)
     val activeColor = if (config.overLight) Color(0xFF0B0D14) else Color.White
-    val restPillColor = if (config.overLight) Color.White.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.12f)
+    val restPillColor = if (config.overLight) Color.White.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.16f)
 
     Box(
         modifier = Modifier
@@ -982,10 +982,9 @@ private fun LiquidGlassPillBackdrop(
     rippleProgress: Float,
     rippleEnergy: Float,
 ) {
-    val activeAgsl = useLiveShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pillShader != null
-    val activeLiveBlur = useLiveShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val hasAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pillShader != null
 
-    if (activeLiveBlur) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1012,13 +1011,13 @@ private fun LiquidGlassPillBackdrop(
         )
     }
 
-    // Resting calm dark translucent WhatsApp iOS capsule (0% GPU/CPU when idle, and clean fallback on API 26–32)
-    if (!activeAgsl) {
+    // For API < 33 (Android 8–12), paint the exact iOS tint, top glass highlight, and 152deg specular rim
+    if (!hasAgsl) {
         val tintAlpha = (config.tintOpacity / 100f).coerceIn(0.18f, 0.85f)
         val fallbackFill = if (config.overLight) {
-            Color(0xFFF6F8FC).copy(alpha = if (activeLiveBlur) tintAlpha else (tintAlpha + 0.44f).coerceAtMost(0.92f))
+            Color(0xFFF6F8FC).copy(alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) tintAlpha else (tintAlpha + 0.42f).coerceAtMost(0.92f))
         } else {
-            Color(0xFF14151B).copy(alpha = if (activeLiveBlur) (tintAlpha + 0.12f).coerceAtMost(0.76f) else (tintAlpha + 0.46f).coerceAtMost(0.86f))
+            Color(0xFF16161C).copy(alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) (tintAlpha + 0.14f).coerceAtMost(0.76f) else (tintAlpha + 0.46f).coerceAtMost(0.90f))
         }
         Box(
             modifier = Modifier
@@ -1027,7 +1026,7 @@ private fun LiquidGlassPillBackdrop(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = if (config.overLight) 0.22f else 0.08f),
+                            Color.White.copy(alpha = if (config.overLight) 0.22f else 0.09f),
                             Color.Transparent,
                             Color.White.copy(alpha = if (config.overLight) 0.10f else 0.04f),
                         ),
@@ -1037,9 +1036,9 @@ private fun LiquidGlassPillBackdrop(
                     width = 1.dp,
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (config.overLight) 0.90f else 0.44f),
-                            Color.White.copy(alpha = if (config.overLight) 0.25f else 0.16f),
-                            Color.White.copy(alpha = if (config.overLight) 0.85f else 0.38f),
+                            Color.White.copy(alpha = if (config.overLight) 0.90f else 0.54f),
+                            Color.White.copy(alpha = if (config.overLight) 0.25f else 0.20f),
+                            Color.White.copy(alpha = if (config.overLight) 0.85f else 0.48f),
                         ),
                         start = Offset(0f, 0f),
                         end = Offset(pillWidthPx.coerceAtLeast(1f) * 0.47f, pillHeightPx.coerceAtLeast(1f) * 0.88f),

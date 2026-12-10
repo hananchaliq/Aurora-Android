@@ -88,14 +88,14 @@ class AuroraUnitTests {
     @Test
     fun liquidGlassDefaultsMatchExactReferenceSettings() {
         val cfg = LiquidGlassConfig()
-        assertEquals(18f, cfg.refraction, 0.01f)
-        assertEquals(10f, cfg.chromatic, 0.01f)
-        assertEquals(26f, cfg.bezelWidth, 0.01f)
+        assertEquals(13f, cfg.refraction, 0.01f)
+        assertEquals(6f, cfg.chromatic, 0.01f)
+        assertEquals(20f, cfg.bezelWidth, 0.01f)
         assertEquals(7f, cfg.barBlur, 0.01f)
-        assertEquals(36f, cfg.tintOpacity, 0.01f)
+        assertEquals(38f, cfg.tintOpacity, 0.01f)
         assertEquals(220f, cfg.saturation, 0.01f)
-        assertEquals(1.18f, cfg.loupePop, 0.01f)
-        assertEquals(0.85f, cfg.jelly, 0.01f)
+        assertEquals(1.06f, cfg.loupePop, 0.01f)
+        assertEquals(0.70f, cfg.jelly, 0.01f)
         assertFalse(cfg.alwaysShowLens)
         assertFalse(cfg.overLight)
     }

@@ -33,7 +33,6 @@ def screencap(name):
 def hide_keyboard():
     res = adb("shell dumpsys input_method").stdout
     if "mInputShown=true" in res:
-        print("Keyboard visible -> dismissing with KEYCODE_BACK", flush=True)
         adb("shell input keyevent 4")
         time.sleep(1.2)
 
@@ -91,36 +90,10 @@ def tap_text(patterns, exact=False, min_y=0, max_y=9999):
     return False
 
 
-def tap_switch_near(label_pattern):
-    found = find_node([label_pattern], exact=False)
-    if not found:
-        print(f"SWITCH LABEL MISS '{label_pattern}'", flush=True)
-        return False
-    _, lbox, _, _ = found
-    # Tap the switch on the right side of the same row
-    sw_x = int(W * 0.87)
-    sw_y = lbox[1]
-    print(f"TAP SWITCH near '{label_pattern}' -> ({sw_x}, {sw_y})", flush=True)
-    adb(f"shell input tap {sw_x} {sw_y}")
-    return True
-
-
-def find_dynamic_island_center():
-    out = adb("shell dumpsys window windows").stdout
-    # Look for TYPE_APPLICATION_OVERLAY window owned by com.aurora.music
-    blocks = out.split("Window #")
-    for b in blocks:
-        if "com.aurora.music" in b and ("TYPE_APPLICATION_OVERLAY" in b or "2038" in b):
-            m = re.search(r"mFrame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]", b)
-            if not m:
-                m = re.search(r"Frames: containing=\[(\d+),(\d+)\]\[(\d+),(\d+)\]", b)
-            if m:
-                x1, y1, x2, y2 = map(int, m.groups())
-                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-                print(f"FOUND DI OVERLAY FRAME [{x1},{y1}][{x2},{y2}] -> center ({cx},{cy})", flush=True)
-                return (cx, cy)
-    print("DI OVERLAY FRAME fallback -> (50% W, 2.4% H)", flush=True)
-    return (W // 2, int(H * 0.024))
+def tap_back_topbar():
+    # SubScreenTopBar back circle is always top-left (~9% W, 8.5% H)
+    adb(f"shell input tap {int(W * 0.09)} {int(H * 0.085)}")
+    time.sleep(1.8)
 
 
 def get_size():
@@ -138,155 +111,78 @@ adb(f"install -r -g '{apk}'", check=True)
 adb("shell appops set com.aurora.music SYSTEM_ALERT_WINDOW allow")
 adb("shell pm grant com.aurora.music android.permission.POST_NOTIFICATIONS")
 
-# Launch Aurora Music
 adb("shell monkey -p com.aurora.music -c android.intent.category.LAUNCHER 1")
-time.sleep(10)
+time.sleep(9)
 
-# 1. Beranda Awal (Greeting + Streak 0 + Live Shelves + Classic v1.4.0 Liquid Glass Dock)
-screencap("01_beranda_awal.png")
-
-# 2. Cari + Spotify Dual-Source (single word query so zero space issues + hide keyboard!)
-if not tap_text(["Cari"], exact=True, min_y=int(H * 0.78)):
-    adb(f"shell input tap {int(W * 0.375)} {dock_y}")
+# 20. Pustaka (classic v1.4.0 Liquid Glass Dock!)
+adb(f"shell input tap {int(W * 0.625)} {dock_y}")
 time.sleep(2.5)
-adb(f"shell input tap {int(W * 0.45)} {int(H * 0.09)}")
-time.sleep(1.2)
-adb("shell input text Starboy")
-time.sleep(0.8)
-adb("shell input keyevent 66")
-time.sleep(4.5)
-hide_keyboard()
-# Tap Spotify pill
-if not tap_text(["Spotify"], max_y=int(H * 0.30)):
-    adb(f"shell input tap {int(W * 0.55)} {int(H * 0.215)}")
-time.sleep(5.0)
-hide_keyboard()
-screencap("02_cari_spotify.png")
+screencap("20_pustaka.png")
 
-# 3. Switch to YT Music tab to show Dual-Source switching
-if tap_text(["YT Music"], max_y=int(H * 0.30)):
-    time.sleep(4.0)
-    hide_keyboard()
-    screencap("03_cari_ytmusic.png")
-
-# Switch back to Spotify or tap first result right here to start real audio playback!
-adb(f"shell input tap {int(W * 0.42)} {int(H * 0.33)}")
-time.sleep(7.0)
-
-# 4. Beranda WITH Active Mini-Player + Lit TikTok Fire Streak!
-if not tap_text(["Beranda"], exact=True, min_y=int(H * 0.78)):
-    adb(f"shell input tap {int(W * 0.125)} {dock_y}")
-time.sleep(3.5)
-screencap("04_beranda_playing_streak.png")
-
-# 5. Full Player (Sampul) — tap mini player just above dock
-adb(f"shell input tap {int(W * 0.42)} {int(H * 0.825)}")
-time.sleep(3.0)
-screencap("05_full_player_sampul.png")
-
-# 6. Full Player (Lirik Karaoke)
-if tap_text(["Lirik"], exact=True):
-    time.sleep(3.5)
-    screencap("06_full_player_lirik.png")
-    # Tap Lirik again to toggle back to cover
-    tap_text(["Sampul", "Cover", "Lirik"], exact=True)
-    time.sleep(1.5)
-
-# 7. Live Photo 3D Studio v2 (Poster 3D)
-if tap_text(["Poster 3D"]):
-    time.sleep(3.5)
-    screencap("07_live_photo_3d_studio.png")
-    adb("shell input keyevent 4")
-    time.sleep(1.8)
-
-# 8. AudioFX / Ekualiser from Full Player
-if tap_text(["Efek Suara"]):
-    time.sleep(2.5)
-    screencap("08_audiofx_ekualiser.png")
-    adb("shell input keyevent 4")
-    time.sleep(1.5)
-
-# Close Full Player back to main tabs
-adb("shell input keyevent 4")
-time.sleep(1.5)
-
-# 9 & 10. System Dynamic Island iPhone 15 Pro ON ANDROID HOME SCREEN (Compact + Expanded!)
-adb("shell input keyevent 3")
-time.sleep(3.0)
-screencap("09_dynamic_island_compact_home.png")
-di_x, di_y = find_dynamic_island_center()
-adb(f"shell input tap {di_x} {di_y}")
-time.sleep(1.8)
-screencap("10_dynamic_island_expanded_home.png")
-
-# Re-open Aurora Music cleanly
-adb("shell monkey -p com.aurora.music -c android.intent.category.LAUNCHER 1")
-time.sleep(3.0)
-
-# 11 & 12. Pustaka + Custom Playlist Builder (+ Buat Playlist modal & created playlist!)
-if not tap_text(["Pustaka"], exact=True, min_y=int(H * 0.78)):
-    adb(f"shell input tap {int(W * 0.625)} {dock_y}")
-time.sleep(2.5)
-screencap("11_pustaka.png")
-
+# 21. Custom Playlist Builder Modal (+ Buat Playlist)
 if tap_text(["Buat Playlist"], max_y=int(H * 0.25)):
     time.sleep(2.0)
     hide_keyboard()
-    screencap("12_buat_playlist_modal.png")
-    # Type playlist name and save
-    if tap_text(["Nama playlist", "Misal"], max_y=int(H * 0.70)):
-        time.sleep(0.8)
+    screencap("21_buat_playlist_modal.png")
+    # Tap text field and create playlist "VibeMalam"
+    adb(f"shell input tap {int(W * 0.45)} {int(H * 0.48)}")
+    time.sleep(0.8)
     adb("shell input text VibeMalam")
     time.sleep(0.8)
     hide_keyboard()
     if tap_text(["Buat", "Simpan"], exact=True, min_y=int(H * 0.35)):
-        time.sleep(2.0)
-        screencap("12b_pustaka_playlist_baru.png")
+        time.sleep(2.2)
+        screencap("21b_pustaka_playlist_baru.png")
     else:
         adb("shell input keyevent 4")
         time.sleep(1.2)
 
-# 13. Kamu / Profil (Lit Streak + Sync V2 + Shortcuts)
-if not tap_text(["Kamu"], exact=True, min_y=int(H * 0.78)):
-    adb(f"shell input tap {int(W * 0.875)} {dock_y}")
+# 22. Kamu / Profil (Sync V2 + Shortcuts + classic v1.4.0 Liquid Glass Dock)
+adb(f"shell input tap {int(W * 0.875)} {dock_y}")
 time.sleep(2.5)
-screencap("13_kamu_profil_sync.png")
+screencap("22_kamu_profil_sync.png")
 
-# 14 & 14b. Liquid Glass Settings (v1.4.0 classic defaults!) + Live Loupe Preview on Beranda!
-if tap_text(["Liquid Glass Settings"]):
-    time.sleep(2.2)
-    tap_switch_near("Tampilkan Lensa Terus")
+# 23. Statistik & Recap
+if tap_text(["Statistik dan recap", "Statistik"]):
     time.sleep(2.0)
-    screencap("14_liquid_glass_settings_v140.png")
-    adb("shell input keyevent 4")
-    time.sleep(1.5)
-    # Go to Beranda with classic v1.4.0 Liquid Glass Loupe visible!
-    if not tap_text(["Beranda"], exact=True, min_y=int(H * 0.78)):
-        adb(f"shell input tap {int(W * 0.125)} {dock_y}")
+    screencap("23_statistik_recap.png")
+    tap_back_topbar()
+
+# 24. Ekualiser & AudioFX
+if tap_text(["Ekualiser"]):
+    time.sleep(2.0)
+    screencap("24_ekualiser_audiofx.png")
+    tap_back_topbar()
+
+# 25. Liquid Glass Settings (classic v1.4.0 preset: Refraksi 13, Chromatic 6, Bevel 20%, Pop 1.06x, Jelly 0.70!)
+if tap_text(["Liquid Glass Settings"]):
+    time.sleep(2.0)
+    # Toggle "Tampilkan Lensa Terus (Preview)" ON so user sees exact classic v1.4.0 loupe live!
+    found = find_node(["Tampilkan Lensa Terus"])
+    if found:
+        adb(f"shell input tap {int(W * 0.86)} {found[1][1]}")
+        time.sleep(2.0)
+    screencap("25_liquid_glass_settings_v140.png")
+    tap_back_topbar()
+    # Jump to Beranda to show classic v1.4.0 Liquid Glass Loupe over colorful shelves!
+    adb(f"shell input tap {int(W * 0.125)} {dock_y}")
     time.sleep(2.5)
-    screencap("14b_liquid_glass_loupe_v140.png")
-    # Turn Tampilkan Lensa Terus back OFF cleanly
-    if not tap_text(["Kamu"], exact=True, min_y=int(H * 0.78)):
-        adb(f"shell input tap {int(W * 0.875)} {dock_y}")
+    screencap("25b_beranda_liquid_loupe_v140.png")
+    # Go back to Kamu and turn Tampilkan Lensa Terus OFF
+    adb(f"shell input tap {int(W * 0.875)} {dock_y}")
     time.sleep(2.0)
     if tap_text(["Liquid Glass Settings"]):
         time.sleep(1.5)
-        tap_switch_near("Tampilkan Lensa Terus")
-        time.sleep(1.0)
-        adb("shell input keyevent 4")
-        time.sleep(1.5)
+        found2 = find_node(["Tampilkan Lensa Terus"])
+        if found2:
+            adb(f"shell input tap {int(W * 0.86)} {found2[1][1]}")
+            time.sleep(1.0)
+        tap_back_topbar()
 
-# 15. Pengaturan (Dynamic Island Sistem + Batas Cache Storage)
-if tap_text(["Pengaturan lengkap", "Pengaturan"], max_y=int(H * 0.65)):
+# 26 & 27. Pengaturan Lengkap (Dynamic Island + Refraksi 13 • RGB 6 + Batas Cache Storage)
+if tap_text(["Pengaturan lengkap"]):
     time.sleep(2.2)
-    screencap("15_pengaturan_dynamic_island.png")
+    screencap("26_pengaturan_dynamic_island.png")
     adb(f"shell input swipe {W // 2} {int(H * 0.78)} {W // 2} {int(H * 0.25)} 350")
     time.sleep(1.8)
-    screencap("16_pengaturan_storage_cache.png")
-    adb("shell input keyevent 4")
-    time.sleep(1.5)
-
-# 17. Listen Together (Dengar Bersama) via deep link
-adb("shell am start -a android.intent.action.VIEW -d 'aurora-sync://listen?room=AUR-DEMO' com.aurora.music")
-time.sleep(3.0)
-screencap("17_listen_together.png")
+    screencap("27_pengaturan_storage_cache.png")

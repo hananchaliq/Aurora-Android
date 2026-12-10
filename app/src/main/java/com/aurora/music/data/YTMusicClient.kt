@@ -8,6 +8,7 @@ import com.aurora.music.model.MusicCollectionItem
 import com.aurora.music.model.SearchFilter
 import com.aurora.music.model.SearchResults
 import com.aurora.music.model.Track
+import com.aurora.music.model.TrackLyrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -210,6 +211,51 @@ class YTMusicClient(private val authStore: YTMusicAuthStore) {
         tracks.distinctBy { it.id }.filter { it.id != videoId }
     }.getOrElse { emptyList() }
 
+    /**
+     * Tier-3 YouTube Music native lyrics lookup:
+     * Calls `next` -> finds the lyrics tab `browseId` (`MPLYt...`) -> calls `browse` -> extracts clean plain lyrics
+     * badged `"Lirik YT Music"`.
+     */
+    suspend fun fetchNativeLyrics(videoId: String): TrackLyrics? = runCatching {
+        val nextData = postInnerTube(
+            "next",
+            mapOf(
+                "videoId" to JsonPrimitive(videoId),
+                "isAudioOnly" to JsonPrimitive(true),
+            ),
+        )
+        var lyricsBrowseId: String? = null
+        walkJson(nextData) { obj ->
+            if (lyricsBrowseId != null) return@walkJson
+            val bid = obj["browseEndpoint"]?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull
+            if (bid != null && bid.startsWith("MPLYt")) {
+                lyricsBrowseId = bid
+            }
+        }
+        val browseId = lyricsBrowseId ?: return null
+
+        val browseData = postInnerTube("browse", mapOf("browseId" to JsonPrimitive(browseId)))
+        var rawText: String? = null
+        val timedLines = mutableListOf<String>()
+        walkJson(browseData) { obj ->
+            if (rawText == null) {
+                val shelfDesc = obj["musicDescriptionShelfRenderer"]?.jsonObject?.get("description")
+                    ?: obj["descriptionShelfRenderer"]?.jsonObject?.get("description")
+                val extracted = extractRunsText(shelfDesc).trim()
+                if (extracted.lines().count { it.isNotBlank() } >= 4) {
+                    rawText = extracted
+                }
+            }
+            obj["lyricLine"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                timedLines.add(it)
+            }
+        }
+        val finalText = rawText ?: timedLines.takeIf { it.size >= 4 }?.joinToString("\n")
+        LrcParser.buildPlainTrackLyrics(finalText, source = "Lirik YT Music")
+    }.onFailure {
+        if (it is kotlinx.coroutines.CancellationException) throw it
+    }.getOrNull()
+
     suspend fun getCollection(browseId: String, fallback: MusicCollectionItem): CollectionDetail = runCatching {
         val data = postInnerTube("browse", mapOf("browseId" to JsonPrimitive(browseId)))
         val tracks = mutableListOf<Track>()
@@ -312,10 +358,18 @@ class YTMusicClient(private val authStore: YTMusicAuthStore) {
     private fun findSyncBlob(el: JsonElement): String? {
         var best: String? = null
         fun consider(candidate: String?) {
-            if (candidate != null && candidate.contains(AuroraCloudSync.PREFIX)) {
-                if (best == null || candidate.length > best!!.length) {
-                    best = candidate
-                }
+            if (candidate == null || !AuroraCloudSync.containsSyncBlob(candidate)) return
+            val currentBest = best
+            if (currentBest == null) {
+                best = candidate
+                return
+            }
+            val candIsV2 = candidate.contains(AuroraCloudSync.PREFIX_V2)
+            val bestIsV2 = currentBest.contains(AuroraCloudSync.PREFIX_V2)
+            if (candIsV2 && !bestIsV2) {
+                best = candidate
+            } else if (candIsV2 == bestIsV2 && candidate.length > currentBest.length) {
+                best = candidate
             }
         }
         fun walk(node: JsonElement) {

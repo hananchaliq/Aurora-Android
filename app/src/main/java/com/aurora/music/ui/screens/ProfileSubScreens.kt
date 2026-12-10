@@ -3,6 +3,9 @@ package com.aurora.music.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,9 +34,13 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
@@ -42,9 +50,17 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +73,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,19 +83,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.aurora.music.AuroraApplication
 import com.aurora.music.model.AudioQuality
+import com.aurora.music.model.BatchDownloadState
 import com.aurora.music.model.CollectionDetail
 import com.aurora.music.model.LocalPlaylist
 import com.aurora.music.model.QueueSource
 import com.aurora.music.model.Track
+import com.aurora.music.player.AuroraDynamicIslandBridge
 import com.aurora.music.player.AuroraUiState
 import com.aurora.music.player.AuroraViewModel
 import com.aurora.music.ui.components.AuroraTrackRow
+import com.aurora.music.ui.components.AuroraUpdateBanner
+import com.aurora.music.ui.components.PlaylistCollageArtwork
 import com.aurora.music.ui.components.StreakBannerCard
 import com.aurora.music.ui.theme.AuroraColors
 import com.aurora.music.ui.theme.AuroraHairlineDivider
 import com.aurora.music.ui.theme.AuroraSwitch
 import com.aurora.music.ui.theme.auroraTactileClickable
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 @Composable
@@ -195,6 +220,15 @@ fun CollectionDetailScreen(
                                 Text("Acak", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
+
+                        PlaylistBatchDownloadBar(
+                            playlistId = detail.item.id,
+                            tracks = detail.tracks,
+                            offlineIds = offlineIds,
+                            batchDownload = state.batchDownload,
+                            onDownloadAll = { vm.downloadPlaylistOffline(detail.item.id, detail.tracks) },
+                            onCancel = { vm.cancelBatchDownload() },
+                        )
                     }
                 }
             }
@@ -216,6 +250,7 @@ fun CollectionDetailScreen(
                     onEnqueueNext = { vm.enqueueNext(track) },
                     onAppendToQueue = { vm.appendToQueue(track) },
                     onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(track, plId) },
+                    onOpenAddToPlaylist = { vm.openPlaylistPicker(track) },
                     onRemoveOffline = { vm.removeOffline(track.id) },
                 )
             }
@@ -223,6 +258,7 @@ fun CollectionDetailScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalPlaylistDetailScreen(
     playlist: LocalPlaylist,
@@ -231,29 +267,52 @@ fun LocalPlaylistDetailScreen(
     onBack: () -> Unit,
     onOpenPoster: (Track) -> Unit,
 ) {
+    val livePlaylist = remember(state.localPlaylists, playlist) {
+        state.localPlaylists.firstOrNull { it.id == playlist.id } ?: playlist
+    }
     val likedIds = remember(state.likedTracks) { state.likedTracks.map { it.id }.toSet() }
     val offlineIds = remember(state.offlineTracks) { state.offlineTracks.map { it.id }.toSet() }
     val bottomInset = if (state.currentTrack != null) AuroraColors.BottomInsetWithMiniPlayer else AuroraColors.BottomInsetTabOnly
-    val isUserPlaylist = state.localPlaylists.any { it.id == playlist.id }
+    val isUserPlaylist = state.localPlaylists.any { it.id == livePlaylist.id }
+
+    var isReorderMode by remember { mutableStateOf(false) }
+    var showRenameSheet by remember { mutableStateOf(false) }
+    var renameDraft by remember(livePlaylist.title) { mutableStateOf(livePlaylist.title) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showAddTracksSheet by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(AuroraColors.ObsidianBg)) {
         SubScreenTopBar(
-            title = playlist.title,
+            title = livePlaylist.title,
             onBack = onBack,
             trailingAction = if (isUserPlaylist) {
                 {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(AuroraColors.Surface)
-                            .clickable {
-                                vm.deleteLocalPlaylist(playlist.id)
-                                onBack()
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus playlist", tint = AuroraColors.Rose, modifier = Modifier.size(18.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(AuroraColors.Surface)
+                                .border(0.7.dp, AuroraColors.HairlineBorder, CircleShape)
+                                .clickable {
+                                    renameDraft = livePlaylist.title
+                                    showRenameSheet = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Ganti nama playlist", tint = Color.White, modifier = Modifier.size(17.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(AuroraColors.Surface)
+                                .border(0.7.dp, AuroraColors.HairlineBorder, CircleShape)
+                                .clickable { showDeleteConfirm = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Hapus playlist", tint = AuroraColors.Rose, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             } else {
@@ -271,30 +330,22 @@ fun LocalPlaylistDetailScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(200.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(AuroraColors.Surface),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val thumb = playlist.tracks.firstOrNull()?.upgradedArtworkUrl()
-                        if (thumb != null) {
-                            AsyncImage(model = thumb, contentDescription = playlist.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        } else {
-                            Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.50f), modifier = Modifier.size(48.dp))
-                        }
-                    }
+                    PlaylistCollageArtwork(
+                        tracks = livePlaylist.tracks,
+                        modifier = Modifier.size(200.dp),
+                        cornerRadius = 20.dp,
+                        iconSize = 48.dp,
+                    )
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(playlist.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Text("${playlist.tracks.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.5.sp)
+                        Text(livePlaylist.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        Text("${livePlaylist.tracks.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.5.sp)
                     }
-                    if (playlist.tracks.isNotEmpty()) {
+                    if (livePlaylist.tracks.isNotEmpty()) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .auroraTactileClickable { vm.playTrack(playlist.tracks.first(), playlist.tracks, QueueSource.PLAYLIST) }
+                                    .auroraTactileClickable { vm.playTrack(livePlaylist.tracks.first(), livePlaylist.tracks, QueueSource.PLAYLIST) }
                                     .clip(CircleShape)
                                     .background(Color.White)
                                     .padding(vertical = 12.dp),
@@ -308,7 +359,7 @@ fun LocalPlaylistDetailScreen(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .auroraTactileClickable { vm.playShuffled(playlist.tracks, QueueSource.PLAYLIST) }
+                                    .auroraTactileClickable { vm.playShuffled(livePlaylist.tracks, QueueSource.PLAYLIST) }
                                     .clip(CircleShape)
                                     .background(AuroraColors.Surface)
                                     .padding(vertical = 12.dp),
@@ -320,19 +371,84 @@ fun LocalPlaylistDetailScreen(
                                 Text("Acak", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                    } else {
+
+                        PlaylistBatchDownloadBar(
+                            playlistId = livePlaylist.id,
+                            tracks = livePlaylist.tracks,
+                            offlineIds = offlineIds,
+                            batchDownload = state.batchDownload,
+                            onDownloadAll = { vm.downloadPlaylistOffline(livePlaylist.id, livePlaylist.tracks) },
+                            onCancel = { vm.cancelBatchDownload() },
+                        )
+                    }
+
+                    if (isUserPlaylist) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .auroraTactileClickable(pressedScale = 0.95f) { showAddTracksSheet = true }
+                                    .clip(CircleShape)
+                                    .background(AuroraColors.Elevated)
+                                    .border(0.75.dp, AuroraColors.Cyan.copy(alpha = 0.35f), CircleShape)
+                                    .padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Add, null, tint = AuroraColors.Cyan, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Tambah Lagu", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (livePlaylist.tracks.size >= 2) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .auroraTactileClickable(pressedScale = 0.95f) { isReorderMode = !isReorderMode }
+                                        .clip(CircleShape)
+                                        .background(if (isReorderMode) AuroraColors.Cyan else AuroraColors.Surface)
+                                        .border(0.7.dp, AuroraColors.HairlineBorder, CircleShape)
+                                        .padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SwapVert,
+                                        null,
+                                        tint = if (isReorderMode) Color.Black else Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        if (isReorderMode) "Selesai Atur" else "Atur Urutan",
+                                        color = if (isReorderMode) Color.Black else Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (livePlaylist.tracks.isEmpty()) {
                         Text(
-                            text = "Playlist ini masih kosong. Tambahkan lagu dari menu titik tiga pada lagu mana saja.",
+                            text = if (isUserPlaylist) {
+                                "Playlist ini masih kosong. Ketuk \"Tambah Lagu\" untuk mencari dan menambahkan lagu favoritmu."
+                            } else {
+                                "Playlist ini masih kosong. Putar beberapa lagu agar daftar otomatis terisi."
+                            },
                             color = AuroraColors.TextSecondary,
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                         )
                     }
                 }
             }
 
-            itemsIndexed(playlist.tracks, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
+            itemsIndexed(livePlaylist.tracks, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
                 AuroraTrackRow(
                     track = track,
                     indexNumber = idx + 1,
@@ -342,15 +458,410 @@ fun LocalPlaylistDetailScreen(
                     isOffline = offlineIds.contains(track.id),
                     isDownloading = state.downloadingIds.contains(track.id),
                     localPlaylists = state.localPlaylists,
-                    onPlay = { vm.playTrack(track, playlist.tracks, QueueSource.PLAYLIST) },
+                    onPlay = { vm.playTrack(track, livePlaylist.tracks, QueueSource.PLAYLIST) },
                     onToggleLike = { vm.toggleLike(track) },
                     onDownload = { vm.downloadOffline(track) },
                     onOpenPoster = { onOpenPoster(track) },
                     onEnqueueNext = { vm.enqueueNext(track) },
                     onAppendToQueue = { vm.appendToQueue(track) },
                     onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(track, plId) },
+                    onOpenAddToPlaylist = { vm.openPlaylistPicker(track) },
+                    onRemoveFromPlaylist = if (isUserPlaylist) {
+                        { vm.removeTrackFromLocalPlaylist(livePlaylist.id, track.id) }
+                    } else {
+                        null
+                    },
                     onRemoveOffline = { vm.removeOffline(track.id) },
+                    isReorderMode = isUserPlaylist && isReorderMode,
+                    canMoveUp = idx > 0,
+                    canMoveDown = idx < livePlaylist.tracks.lastIndex,
+                    onMoveUp = { vm.moveTrackInLocalPlaylist(livePlaylist.id, idx, idx - 1) },
+                    onMoveDown = { vm.moveTrackInLocalPlaylist(livePlaylist.id, idx, idx + 1) },
                 )
+            }
+        }
+    }
+
+    // Rename Playlist Sheet
+    if (showRenameSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showRenameSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = AuroraColors.Surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("Ganti Nama Playlist", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AuroraColors.Elevated)
+                        .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                ) {
+                    if (renameDraft.isEmpty()) {
+                        Text("Nama playlist...", color = AuroraColors.TextTertiary, fontSize = 14.5.sp)
+                    }
+                    BasicTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it.take(64) },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
+                        cursorBrush = SolidColor(AuroraColors.Cyan),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Text(
+                        "Batal",
+                        color = AuroraColors.TextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { showRenameSheet = false }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (renameDraft.isNotBlank()) Color.White else AuroraColors.Elevated)
+                            .clickable(enabled = renameDraft.isNotBlank()) {
+                                vm.renameLocalPlaylist(livePlaylist.id, renameDraft)
+                                showRenameSheet = false
+                            }
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            "Simpan",
+                            color = if (renameDraft.isNotBlank()) Color.Black else AuroraColors.TextTertiary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Delete Confirmation Sheet
+    if (showDeleteConfirm) {
+        ModalBottomSheet(
+            onDismissRequest = { showDeleteConfirm = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = AuroraColors.Surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("Hapus Playlist?", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Playlist \"${livePlaylist.title}\" akan dihapus dan disinkronkan ke perangkat lain.",
+                    color = AuroraColors.TextSecondary,
+                    fontSize = 13.5.sp,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(AuroraColors.Elevated)
+                            .clickable { showDeleteConfirm = false }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Batal", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(AuroraColors.Rose)
+                            .clickable {
+                                showDeleteConfirm = false
+                                vm.deleteLocalPlaylist(livePlaylist.id)
+                                onBack()
+                            }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Hapus", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    // Quick Search & Add Tracks Sheet
+    if (showAddTracksSheet) {
+        AddTracksToPlaylistModal(
+            playlist = livePlaylist,
+            state = state,
+            vm = vm,
+            onDismiss = { showAddTracksSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun PlaylistBatchDownloadBar(
+    playlistId: String,
+    tracks: List<Track>,
+    offlineIds: Set<String>,
+    batchDownload: BatchDownloadState?,
+    onDownloadAll: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val isThisBatch = batchDownload?.playlistId == playlistId
+    val totalUnique = remember(tracks) { tracks.distinctBy { it.id }.size }
+    val offlineCount = remember(tracks, offlineIds) {
+        tracks.distinctBy { it.id }.count { offlineIds.contains(it.id) }
+    }
+    val allOffline = totalUnique > 0 && offlineCount >= totalUnique
+
+    if (isThisBatch && batchDownload != null) {
+        val frac = (batchDownload.completed.toFloat() / batchDownload.total.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(AuroraColors.Surface)
+                .border(0.75.dp, AuroraColors.Cyan.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(color = AuroraColors.Cyan, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
+                    Text(
+                        text = "Mengunduh ${batchDownload.completed}/${batchDownload.total} lagu...",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(
+                    text = "Batal",
+                    color = AuroraColors.Rose,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onCancel)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(AuroraColors.Elevated),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(frac.coerceAtLeast(0.05f))
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(AuroraColors.Cyan),
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .auroraTactileClickable(pressedScale = 0.96f, enabled = !allOffline && batchDownload == null) {
+                    onDownloadAll()
+                }
+                .clip(CircleShape)
+                .background(if (allOffline) AuroraColors.Mint.copy(alpha = 0.14f) else AuroraColors.Surface)
+                .border(
+                    width = 0.75.dp,
+                    color = if (allOffline) AuroraColors.Mint.copy(alpha = 0.40f) else AuroraColors.HairlineBorder,
+                    shape = CircleShape,
+                )
+                .padding(vertical = 10.dp, horizontal = 14.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (allOffline) Icons.Rounded.CheckCircle else Icons.Rounded.DownloadForOffline,
+                contentDescription = null,
+                tint = if (allOffline) AuroraColors.Mint else AuroraColors.Cyan,
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = when {
+                    allOffline -> "Semua Tersimpan Offline ($totalUnique lagu)"
+                    offlineCount > 0 -> "Unduh Semua (${totalUnique - offlineCount} tersisa)"
+                    else -> "Unduh Semua Offline ($totalUnique lagu)"
+                },
+                color = if (allOffline) AuroraColors.Mint else Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddTracksToPlaylistModal(
+    playlist: LocalPlaylist,
+    state: AuroraUiState,
+    vm: AuroraViewModel,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<Track>>(emptyList()) }
+    val existingIds = remember(playlist.tracks) { playlist.tracks.map { it.id }.toSet() }
+    val suggested = remember(state.likedTracks, state.history) {
+        (state.likedTracks + state.history.map { it.track }).distinctBy { it.id }.take(20)
+    }
+
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            results = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(320)
+        results = vm.searchTracksForPlaylist(trimmed)
+        searching = false
+    }
+
+    val displayed = if (query.isBlank()) suggested else results
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = AuroraColors.Surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Tambah ke \"${playlist.title}\"", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(
+                    "Selesai",
+                    color = AuroraColors.Cyan,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable(onClick = onDismiss).padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(AuroraColors.Elevated)
+                    .border(0.7.dp, AuroraColors.HairlineBorder, CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = AuroraColors.TextSecondary, modifier = Modifier.size(18.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text("Cari lagu untuk ditambahkan...", color = AuroraColors.TextTertiary, fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                        cursorBrush = SolidColor(AuroraColors.Cyan),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Hapus",
+                        tint = AuroraColors.TextTertiary,
+                        modifier = Modifier.size(18.dp).clickable { query = "" },
+                    )
+                }
+            }
+
+            if (searching) {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = AuroraColors.Cyan, strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
+                }
+            } else if (displayed.isEmpty()) {
+                Text(
+                    text = if (query.isBlank()) "Ketik judul lagu atau artis di kolom pencarian di atas." else "Tidak ditemukan hasil untuk \"$query\".",
+                    color = AuroraColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 20.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(displayed, key = { "add_${it.id}" }) { tr ->
+                        val added = existingIds.contains(tr.id)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AuroraColors.DeepSurface)
+                                .clickable {
+                                    if (!added) vm.addTrackToLocalPlaylist(tr, playlist.id)
+                                }
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AsyncImage(
+                                model = tr.upgradedArtworkUrl(),
+                                contentDescription = tr.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(AuroraColors.Elevated),
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(tr.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(tr.artist, color = AuroraColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(
+                                imageVector = if (added) Icons.Rounded.CheckCircle else Icons.Rounded.Add,
+                                contentDescription = if (added) "Sudah ada" else "Tambahkan",
+                                tint = if (added) AuroraColors.Mint else AuroraColors.Cyan,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -438,6 +949,7 @@ fun ListeningHistoryScreen(
                         onEnqueueNext = { vm.enqueueNext(track) },
                         onAppendToQueue = { vm.appendToQueue(track) },
                         onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(track, plId) },
+                        onOpenAddToPlaylist = { vm.openPlaylistPicker(track) },
                         onRemoveOffline = { vm.removeOffline(track.id) },
                     )
                 }
@@ -476,6 +988,7 @@ fun ListeningHistoryScreen(
                         onEnqueueNext = { vm.enqueueNext(entry.track) },
                         onAppendToQueue = { vm.appendToQueue(entry.track) },
                         onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(entry.track, plId) },
+                        onOpenAddToPlaylist = { vm.openPlaylistPicker(entry.track) },
                         onRemoveOffline = { vm.removeOffline(entry.track.id) },
                     )
                 }
@@ -580,6 +1093,7 @@ fun StatsRecapScreen(
                         onEnqueueNext = { vm.enqueueNext(stat.track) },
                         onAppendToQueue = { vm.appendToQueue(stat.track) },
                         onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(stat.track, plId) },
+                        onOpenAddToPlaylist = { vm.openPlaylistPicker(stat.track) },
                         onRemoveOffline = { vm.removeOffline(stat.track.id) },
                     )
                 }
@@ -655,9 +1169,24 @@ fun SettingsScreen(
     onOpenLiquidGlassSettings: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var filterText by remember { mutableStateOf("") }
     var backupCopied by remember { mutableStateOf(false) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
+    var hasOverlayPerm by remember {
+        mutableStateOf(AuroraDynamicIslandBridge.canDrawSystemOverlay(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasOverlayPerm = AuroraDynamicIslandBridge.canDrawSystemOverlay(context)
+                vm.refreshDynamicIslandOverlayState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     fun matches(keywords: String): Boolean {
         val q = filterText.trim().lowercase()
@@ -678,6 +1207,16 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            // Automatic In-App Update Banner inside Settings when a newer build is available
+            state.availableUpdate?.let { update ->
+                item {
+                    AuroraUpdateBanner(
+                        update = update,
+                        onDismiss = { vm.dismissAvailableUpdate() },
+                    )
+                }
+            }
+
             // Search Bar inside Settings (Matches iOS Frame 00:03)
             item {
                 Row(
@@ -747,7 +1286,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik dynamic island lirik")) {
+            if (matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik dynamic island iphone overlay")) {
                 item {
                     SettingsSectionCard(title = "Tampilan & Liquid Glass") {
                         Row(
@@ -765,7 +1304,48 @@ fun SettingsScreen(
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(18.dp))
                         }
                         AuroraHairlineDivider(startIndent = 16.dp)
-                        SettingsToggleRow("Dynamic Island Lirik Melayang", state.dynamicIslandLyricsEnabled) { vm.setDynamicIslandLyrics(it) }
+                        SettingsToggleRow("Dynamic Island (iPhone 15 Pro)", state.dynamicIslandEnabled) {
+                            vm.setDynamicIslandEnabled(it)
+                        }
+                        if (state.dynamicIslandEnabled) {
+                            AuroraHairlineDivider(startIndent = 16.dp)
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (hasOverlayPerm) {
+                                        "Izin overlay aktif — Dynamic Island tetap tampil meski keluar dari Aurora."
+                                    } else {
+                                        "Aktif di dalam Aurora. Berikan izin overlay agar tetap hidup di layar lain."
+                                    },
+                                    color = if (hasOverlayPerm) AuroraColors.Mint else AuroraColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (hasOverlayPerm) AuroraColors.Elevated else Color.White)
+                                        .clickable {
+                                            runCatching {
+                                                val intent = Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}"),
+                                                )
+                                                context.startActivity(intent)
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = if (hasOverlayPerm) "Kelola Izin Overlay Sistem" else "Izinkan Tampil di Luar Aplikasi",
+                                        color = if (hasOverlayPerm) Color.White else Color.Black,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -811,17 +1391,131 @@ fun SettingsScreen(
                 }
             }
 
-            if (matches("penyimpanan cache offline unduhan hapus")) {
+            if (matches("penyimpanan cache offline unduhan hapus batas storage")) {
                 item {
+                    val usedMb = totalBytes / (1024.0 * 1024.0)
+                    val limitFraction = if (state.maxOfflineMb > 0) {
+                        (usedMb / state.maxOfflineMb.toDouble()).toFloat().coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
                     SettingsSectionCard(title = "Penyimpanan") {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.DownloadForOffline, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Text("Lagu Offline", color = Color.White, fontSize = 14.5.sp, modifier = Modifier.weight(1f))
-                            Text("${state.offlineTracks.size} lagu ($storageLabel)", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.DownloadForOffline, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                Text("Lagu Offline", color = Color.White, fontSize = 14.5.sp, modifier = Modifier.weight(1f))
+                                Text(
+                                    text = if (state.maxOfflineMb > 0) {
+                                        "${state.offlineTracks.size} lagu • $storageLabel / ${state.maxOfflineMb} MB"
+                                    } else {
+                                        "${state.offlineTracks.size} lagu ($storageLabel)"
+                                    },
+                                    color = AuroraColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            if (state.maxOfflineMb > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(CircleShape)
+                                        .background(AuroraColors.Elevated),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(limitFraction.coerceAtLeast(if (totalBytes > 0L) 0.03f else 0f))
+                                            .height(5.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    limitFraction > 0.88f -> AuroraColors.Rose
+                                                    limitFraction > 0.65f -> AuroraColors.StreakFlame
+                                                    else -> AuroraColors.Mint
+                                                },
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                        AuroraHairlineDivider(startIndent = 16.dp)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Batas Cache Offline (Auto-Hapus Terlama)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = when (state.maxOfflineMb) {
+                                        0 -> "Tanpa Batas"
+                                        1000 -> "1 GB"
+                                        else -> "${state.maxOfflineMb} MB"
+                                    },
+                                    color = AuroraColors.Mint,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(200 to "200 MB", 500 to "500 MB", 1000 to "1 GB", 0 to "Tanpa Batas").forEach { (mb, label) ->
+                                    val active = state.maxOfflineMb == mb
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(if (active) Color.White else AuroraColors.Elevated)
+                                            .clickable { vm.setMaxOfflineMb(mb) }
+                                            .padding(vertical = 7.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (active) Color.Black else Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        AuroraHairlineDivider(startIndent = 16.dp)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Batas Cache Gambar (Hemat RAM/Storage)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text("${state.maxImageCacheMb} MB", color = AuroraColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(50, 80, 150, 240).forEach { mb ->
+                                    val active = state.maxImageCacheMb == mb
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(if (active) Color.White else AuroraColors.Elevated)
+                                            .clickable { vm.setMaxImageCacheMb(mb) }
+                                            .padding(vertical = 7.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "${mb}MB",
+                                            color = if (active) Color.Black else Color.White,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                         AuroraHairlineDivider(startIndent = 16.dp)
                         Row(
@@ -829,7 +1523,8 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     vm.ytClient.clearStreamCache()
-                                    cacheNotice = "Cache stream berhasil dibersihkan."
+                                    AuroraApplication.clearImageCache(context)
+                                    cacheNotice = "Cache stream & gambar berhasil dibersihkan."
                                 }
                                 .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -879,14 +1574,35 @@ fun SettingsScreen(
                 }
             }
 
-            if (matches("tentang aurora versi metrolist auvalys auralys")) {
+            if (matches("tentang aurora versi metrolist auvalys auralys update pembaruan")) {
                 item {
                     SettingsSectionCard(title = "Tentang Aurora") {
-                        SettingsInfoRow("Aplikasi", "Aurora v1.4.0 (Android • Liquid Glass)")
+                        SettingsInfoRow("Aplikasi", "Aurora v1.5.0 (Android • Liquid Glass)")
                         AuroraHairlineDivider(startIndent = 16.dp)
-                        SettingsInfoRow("Core Engine", "Smart Shuffle ✨ • 3-Device Sync • Strict Lyrics", AuroraColors.Mint)
+                        SettingsInfoRow("Core Engine", "AURORA_SYNC_V2 • Spotify Catalog • Zero-Gap Listen", AuroraColors.Mint)
                         AuroraHairlineDivider(startIndent = 16.dp)
-                        SettingsInfoRow("Fitur Kreatif", "Poster 3D AI (1–5 Lagu + Live) • 12 Audio FX")
+                        SettingsInfoRow("Fitur Kreatif", "Live Photo 3D v2 • WA Liquid Glass • Dynamic Island")
+                        AuroraHairlineDivider(startIndent = 16.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !state.isCheckingUpdate) { vm.checkUpdateNow() }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(Icons.Rounded.SystemUpdate, null, tint = AuroraColors.Cyan, modifier = Modifier.size(19.dp))
+                            Text(
+                                text = state.updateCheckNotice ?: "Periksa Pembaruan Aurora",
+                                color = AuroraColors.Cyan,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (state.isCheckingUpdate) {
+                                CircularProgressIndicator(color = AuroraColors.Cyan, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
                 }
             }

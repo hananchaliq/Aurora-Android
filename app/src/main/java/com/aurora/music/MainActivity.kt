@@ -19,10 +19,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,16 +36,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aurora.music.model.Track
+import com.aurora.music.player.AuroraDynamicIslandBridge
 import com.aurora.music.player.AuroraPlaybackService
 import com.aurora.music.player.AuroraViewModel
+import com.aurora.music.ui.components.AddToPlaylistBottomSheet
 import com.aurora.music.ui.components.AuroraTab
-import com.aurora.music.ui.components.DynamicIslandLyricsPill
 import com.aurora.music.ui.components.FloatingLiquidGlassDockHost
+import com.aurora.music.ui.components.InAppDynamicIslandOverlay
+import com.aurora.music.ui.components.LiquidLoupePhysics
 import com.aurora.music.ui.screens.AudioFXScreen
 import com.aurora.music.ui.screens.FullPlayerScreen
 import com.aurora.music.ui.screens.GoogleLoginWebViewScreen
@@ -67,11 +86,30 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
         runCatching { startService(Intent(this, AuroraPlaybackService::class.java)) }
+        handleDeepLinkIntent(intent)
 
         setContent {
             AuroraTheme {
                 AuroraAndroidApp(viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme.equals("aurora-sync", ignoreCase = true) &&
+            uri.host.equals("listen", ignoreCase = true)
+        ) {
+            val room = uri.getQueryParameter("room")
+                ?: uri.pathSegments.lastOrNull()
+                ?: return
+            viewModel.handleDeepLinkListenRoom(room)
         }
     }
 }
@@ -92,33 +130,64 @@ private enum class ModalOverlay {
 
 @Composable
 private fun AuroraAndroidApp(vm: AuroraViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state by vm.uiState.collectAsState()
+    val audioEnergy by vm.audioEnergy.collectAsState()
     var selectedTab by remember { mutableStateOf(AuroraTab.HOME) }
     var overlay by remember { mutableStateOf(ModalOverlay.NONE) }
     var lastVisibleOverlay by remember { mutableStateOf(ModalOverlay.FULL_PLAYER) }
     var posterTrack by remember { mutableStateOf<Track?>(null) }
+    var hasOverlayPermission by remember {
+        mutableStateOf(AuroraDynamicIslandBridge.canDrawSystemOverlay(context))
+    }
+
+    LaunchedEffect(state.pendingOpenListenTogether) {
+        if (state.pendingOpenListenTogether) {
+            overlay = ModalOverlay.LISTEN_TOGETHER
+            vm.consumePendingListenSheetOpen()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasOverlayPermission = AuroraDynamicIslandBridge.canDrawSystemOverlay(context)
+                vm.refreshDynamicIslandOverlayState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     if (overlay != ModalOverlay.NONE) {
         lastVisibleOverlay = overlay
     }
 
-    // Real GPU Backdrop Layer captured once per frame for 1:1 iOS Liquid Glass Dock refraction & overflowing Loupe!
+    // Real GPU Backdrop Layer captured ONLY during active dock touch/drag/animation (0% GPU/CPU when resting!)
     val backdropLayer = rememberGraphicsLayer()
+    val dockPhysics = remember { LiquidLoupePhysics(initialTabIndex = selectedTab.index) }
     val showDock = overlay == ModalOverlay.NONE || overlay == ModalOverlay.LIQUID_GLASS
+    val isDockLiveGpuActive = showDock && (dockPhysics.isAnimating || dockPhysics.isInteracting || state.liquidGlass.alwaysShowLens)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(AuroraColors.ObsidianBg),
     ) {
-        // Recorded Base Layer: Main Tabs + Liquid Glass Settings (so dragging the navbar refracts live scrolling content!)
+        // Base Layer: records into backdropLayer ONLY while dock shader/loupe is actively animating!
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithContent {
-                    backdropLayer.record {
+                    if (isDockLiveGpuActive) {
+                        backdropLayer.record {
+                            this@drawWithContent.drawContent()
+                        }
+                        drawLayer(backdropLayer)
+                    } else {
                         this@drawWithContent.drawContent()
                     }
-                    drawLayer(backdropLayer)
                 },
         ) {
             AnimatedContent(
@@ -186,21 +255,21 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
             }
         }
 
-        // Dynamic Island Floating Lyrics Pill
-        DynamicIslandLyricsPill(
-            visible = state.dynamicIslandLyricsEnabled && overlay == ModalOverlay.NONE,
+        // Automatic In-App iPhone 15 Pro Dynamic Island fallback when SYSTEM_ALERT_WINDOW is not granted yet
+        InAppDynamicIslandOverlay(
+            visible = state.dynamicIslandEnabled && !hasOverlayPermission && overlay == ModalOverlay.NONE,
             track = state.currentTrack,
-            lyrics = state.lyrics,
+            isPlaying = state.isPlaying,
             currentTimeSeconds = state.currentTimeSeconds,
-            lyricsTimingOffsetSeconds = state.lyricsTimingOffsetSeconds,
-            onClick = { overlay = ModalOverlay.FULL_PLAYER },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding(),
+            durationSeconds = state.durationSeconds,
+            audioEnergy = audioEnergy,
+            onTogglePlay = { vm.togglePlayPause() },
+            onNext = { vm.nextTrack() },
+            onPrevious = { vm.previousTrack() },
+            onOpenFullPlayer = { overlay = ModalOverlay.FULL_PLAYER },
         )
 
-        // Unified 1:1 iOS 26 Floating Liquid Glass Dock (MiniPlayer + 10dp gap + NavBar + Overflowing 114x80 Loupe!)
-        // Rendered unclipped so the overflowing 114×80dp Loupe & drop shadow never get truncated!
+        // Unified 1:1 WhatsApp iOS 26 Floating Liquid Glass Dock (0% GPU/CPU when resting!)
         if (showDock) {
             val current = state.currentTrack
             val progress = if (current != null) {
@@ -218,6 +287,8 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
                 isLiked = current != null && state.likedTracks.any { it.id == current.id },
                 progress = progress,
                 showMiniPlayer = true,
+                physics = dockPhysics,
+                audioEnergy = audioEnergy,
                 onSelectTab = { selectedTab = it },
                 onOpenFullPlayer = { overlay = ModalOverlay.FULL_PLAYER },
                 onToggleLike = { current?.let { vm.toggleLike(it) } },
@@ -301,6 +372,46 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
                 }
                 ModalOverlay.LIQUID_GLASS, ModalOverlay.NONE -> Unit
             }
+        }
+
+        // Global Action Toast Pill (Swipe Quick Actions, Playlist Adds, Batch Download Notices)
+        AnimatedVisibility(
+            visible = state.actionToastMessage != null,
+            enter = fadeIn(tween(180)) + slideInVertically(initialOffsetY = { -it }),
+            exit = fadeOut(tween(180)) + slideOutVertically(targetOffsetY = { -it }),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 20.dp, end = 20.dp),
+        ) {
+            val msg = state.actionToastMessage.orEmpty()
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(AuroraColors.Elevated.copy(alpha = 0.96f))
+                    .border(0.8.dp, AuroraColors.Cyan.copy(alpha = 0.35f), CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = msg,
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Global Quick "Tambah ke Playlist" Bottom Sheet (Accessible from any Track Row & Full Player)
+        state.playlistPickerTrack?.let { pickerTrack ->
+            AddToPlaylistBottomSheet(
+                track = pickerTrack,
+                playlists = state.localPlaylists,
+                onSelectPlaylist = { plId -> vm.addTrackToLocalPlaylist(pickerTrack, plId) },
+                onCreateAndAdd = { newTitle -> vm.createLocalPlaylist(newTitle, listOf(pickerTrack)) },
+                onDismiss = { vm.dismissPlaylistPicker() },
+            )
         }
     }
 }

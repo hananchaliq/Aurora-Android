@@ -1,4 +1,4 @@
-name: Build Aurora-Android v1.4.0 APK
+name: Build Aurora-Android v1.5.0 APK
 
 on:
   push:
@@ -61,26 +61,26 @@ jobs:
       - name: Copy Versioned Release APK & Generate SHA-256
         run: |
           mkdir -p artifacts
-          cp app/build/outputs/apk/release/app-release.apk artifacts/Aurora-Android-v1.4.0.apk
-          (cd artifacts && sha256sum Aurora-Android-v1.4.0.apk > Aurora-Android-v1.4.0.apk.sha256)
-          ls -lh artifacts/Aurora-Android-v1.4.0.apk artifacts/Aurora-Android-v1.4.0.apk.sha256
-          cat artifacts/Aurora-Android-v1.4.0.apk.sha256
+          cp app/build/outputs/apk/release/app-release.apk artifacts/Aurora-Android-v1.5.0.apk
+          (cd artifacts && sha256sum Aurora-Android-v1.5.0.apk > Aurora-Android-v1.5.0.apk.sha256)
+          ls -lh artifacts/Aurora-Android-v1.5.0.apk artifacts/Aurora-Android-v1.5.0.apk.sha256
+          cat artifacts/Aurora-Android-v1.5.0.apk.sha256
 
-      - name: Upload Aurora-Android v1.4.0 APK
+      - name: Upload Aurora-Android v1.5.0 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Android-v1.4.0
+          name: Aurora-Android-v1.5.0
           path: |
-            artifacts/Aurora-Android-v1.4.0.apk
-            artifacts/Aurora-Android-v1.4.0.apk.sha256
+            artifacts/Aurora-Android-v1.5.0.apk
+            artifacts/Aurora-Android-v1.5.0.apk.sha256
 
       - name: Attach Release APK & SHA-256 to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
-          name: Aurora Android v1.4.0
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.5.0' }}
+          name: Aurora Android v1.5.0
           files: |
-            artifacts/Aurora-Android-v1.4.0.apk
-            artifacts/Aurora-Android-v1.4.0.apk.sha256
+            artifacts/Aurora-Android-v1.5.0.apk
+            artifacts/Aurora-Android-v1.5.0.apk.sha256
           generate_release_notes: true

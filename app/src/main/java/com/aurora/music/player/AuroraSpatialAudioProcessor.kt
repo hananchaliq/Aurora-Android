@@ -5,12 +5,16 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.aurora.music.model.AudioToneFilterMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
@@ -47,6 +51,17 @@ class AuroraSpatialAudioProcessor : BaseAudioProcessor() {
     private var dampL = FloatArray(4)
     private var dampR = FloatArray(4)
 
+    // Real-time beat-reactive RMS bass energy (~24fps emission, zero heap allocations per frame)
+    private val _audioEnergy = MutableStateFlow(0f)
+    val audioEnergy: StateFlow<Float> = _audioEnergy.asStateFlow()
+
+    private var bassLpState = 0f
+    private var bassAlpha = 0.10f
+    private var energyAccumSq = 0.0
+    private var energySamples = 0
+    private var energyWindowSamples = 460
+    private var smoothedEnergy = 0f
+
     // Biquad filter state (stereo)
     private var lastFilterMode = AudioToneFilterMode.OFF
     private var b0 = 1f
@@ -73,6 +88,13 @@ class AuroraSpatialAudioProcessor : BaseAudioProcessor() {
         }
         sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         channelCount = inputAudioFormat.channelCount
+        // Strided by 4 frames -> ~24 emissions/sec on audio thread without SystemClock dependency
+        energyWindowSamples = (sampleRate / (24 * 4)).coerceAtLeast(64)
+        // 1-pole bass low-pass (~180 Hz at effective strided rate sampleRate / 4)
+        val effSr = (sampleRate / 4.0).coerceAtLeast(2000.0)
+        val dt = 1.0 / effSr
+        val rc = 1.0 / (2.0 * PI * 180.0)
+        bassAlpha = (dt / (rc + dt)).toFloat().coerceIn(0.02f, 0.50f)
         allocateReverbLines(sampleRate)
         recomputeBiquad(config.toneFilter)
         return inputAudioFormat
@@ -130,10 +152,37 @@ class AuroraSpatialAudioProcessor : BaseAudioProcessor() {
         a2 = ((1.0 - alpha) / a0).toFloat()
     }
 
+    fun resetEnergy() {
+        bassLpState = 0f
+        energyAccumSq = 0.0
+        energySamples = 0
+        smoothedEnergy = 0f
+        _audioEnergy.value = 0f
+    }
+
+    private fun pushEnergySample(monoSample: Float) {
+        bassLpState += bassAlpha * (monoSample - bassLpState)
+        // Weight sub-bass/kick heavily (75%) + overall presence (25%) for punchy beat response
+        val weighted = bassLpState * 0.78f + monoSample * 0.22f
+        energyAccumSq += (weighted * weighted).toDouble()
+        energySamples++
+        if (energySamples >= energyWindowSamples) {
+            val rms = sqrt(energyAccumSq / energySamples.toDouble()).toFloat()
+            val normalized = (rms * 3.6f).coerceIn(0f, 1f)
+            val coeff = if (normalized > smoothedEnergy) 0.55f else 0.22f
+            smoothedEnergy += (normalized - smoothedEnergy) * coeff
+            if (smoothedEnergy < 0.008f) smoothedEnergy = 0f
+            _audioEnergy.value = smoothedEnergy.coerceIn(0f, 1f)
+            energyAccumSq = 0.0
+            energySamples = 0
+        }
+    }
+
     override fun onFlush() {
         clearReverbBuffers()
         z1L = 0f; z2L = 0f; z1R = 0f; z2R = 0f
         wasReverbActive = false
+        resetEnergy()
     }
 
     override fun onReset() {
@@ -155,6 +204,27 @@ class AuroraSpatialAudioProcessor : BaseAudioProcessor() {
 
         if (!use8D && wet <= 0.005f && mode == AudioToneFilterMode.OFF) {
             wasReverbActive = false
+            // Lightweight strided RMS bass energy sampling (every 4th frame) even when DSP effects are off
+            val startPos = inputBuffer.position()
+            val limitPos = inputBuffer.limit()
+            val origOrder = inputBuffer.order()
+            inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+            if (channelCount == 2) {
+                var pos = startPos
+                while (pos + 4 <= limitPos) {
+                    val l = inputBuffer.getShort(pos).toFloat() / 32768f
+                    val r = inputBuffer.getShort(pos + 2).toFloat() / 32768f
+                    pushEnergySample((l + r) * 0.5f)
+                    pos += 16 // stride 4 stereo frames
+                }
+            } else {
+                var pos = startPos
+                while (pos + 2 <= limitPos) {
+                    pushEnergySample(inputBuffer.getShort(pos).toFloat() / 32768f)
+                    pos += 8 // stride 4 mono samples
+                }
+            }
+            inputBuffer.order(origOrder)
             out.put(inputBuffer)
             out.flip()
             return
@@ -239,6 +309,9 @@ class AuroraSpatialAudioProcessor : BaseAudioProcessor() {
                     if (lfoPhase > 2.0 * PI) lfoPhase -= 2.0 * PI
                 }
 
+                if ((f and 3) == 0) {
+                    pushEnergySample((l + r) * 0.5f)
+                }
                 out.putShort(floatToPcm16(l))
                 out.putShort(floatToPcm16(r))
             }
@@ -265,6 +338,9 @@ class AuroraSpatialAudioProcessor : BaseAudioProcessor() {
                         rev += y
                     }
                     x = x * dry + rev * 0.26f * wet
+                }
+                if ((s and 3) == 0) {
+                    pushEnergySample(x)
                 }
                 out.putShort(floatToPcm16(x))
             }

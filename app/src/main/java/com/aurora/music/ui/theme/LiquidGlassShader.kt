@@ -101,10 +101,10 @@ half4 main(float2 fragCoord) {
         vivid.b = mix(vivid.b, clamp(edgeB * 1.18, 0.0, 1.0), mixAmt);
     }
 
-    // Exact Apple iOS 26 tint blend: rgba(22, 22, 28, 38%) dark or rgba(246, 248, 252, 38%) light
+    // Calm dark translucent capsule tint (WhatsApp iOS Liquid Glass resting calibration)
     float3 tintColor = (overLight > 0.5)
         ? float3(246.0 / 255.0, 248.0 / 255.0, 252.0 / 255.0)
-        : float3(22.0 / 255.0, 22.0 / 255.0, 28.0 / 255.0);
+        : float3(20.0 / 255.0, 21.0 / 255.0, 27.0 / 255.0);
     float3 glass = mix(vivid, tintColor, clamp(tintOpacity, 0.0, 1.0));
 
     float nx = clamp((p.x + halfW) / max(2.0 * halfW, 1.0), 0.0, 1.0);
@@ -240,52 +240,71 @@ half4 main(float2 fragCoord) {
         return half4(0.0, 0.0, 0.0, half(shA));
     }
 
-    // Exact Snell's Law curved bezel refraction (flat center dome = ZERO distortion!)
+    // Strong curved-edge Snell's Law bending + crystal-clear optical convex magnification inside the droplet
     float distEdge = max(0.0, -signedDist);
-    float bezelPt = max(6.0, radius * (bezelPercent / 100.0));
+    float bezelPt = max(7.0, radius * (bezelPercent / 100.0));
     float wallCurve = 0.0;
+    float2 outVec = float2(0.0);
     float2 dxdy = float2(0.0);
 
     if (distEdge < bezelPt) {
         float t = clamp(1.0 - distEdge / bezelPt, 0.0, 1.0);
-        wallCurve = (t > 0.0001) ? (pow(t, 1.35) * min(1.0, distEdge / 1.25)) : 0.0;
+        wallCurve = (t > 0.0001) ? (pow(t, 1.45) * min(1.0, distEdge / 1.15)) : 0.0;
         float safeSpine = max(distSpine, 0.0001);
         float signX = (p.x > 0.0) ? 1.0 : ((p.x < 0.0) ? -1.0 : 0.0);
-        float2 outVec = float2((signX * qx) / safeSpine, p.y / safeSpine);
+        outVec = float2((signX * qx) / safeSpine, p.y / safeSpine);
         dxdy = -outVec * wallCurve;
     }
 
-    float dispR = (refraction + chromatic) * 0.5;
-    float dispG = refraction * 0.5;
-    float dispB = max(0.0, refraction - chromatic) * 0.5;
+    // Crystal-clear convex droplet interior magnification (subtle 5.5% pull toward lens center)
+    float domeFactor = clamp(distEdge / max(bezelPt * 0.75, 1.0), 0.0, 1.0);
+    float2 magCoord = fragCoord - relPt * (0.055 * m * domeFactor * d);
+
+    // Vivid RGB prismatic Snell's Law chromatic dispersion along curved glass walls
+    float dispR = (refraction + chromatic * 1.40) * 0.56;
+    float dispG = refraction * 0.56;
+    float dispB = max(0.0, refraction - chromatic * 1.40) * 0.56;
 
     float2 minC = max(validMin, float2(0.5));
     float2 maxC = max(min(validMax, resolution - float2(0.5)), minC + float2(1.0));
     float2 dir = float2(dxdy.x * sx, dxdy.y * sy);
-    float rCh = sampleDispersed(fragCoord, dir, dispR, wallCurve, d, minC, maxC).r;
-    float gCh = sampleDispersed(fragCoord, dir, dispG, wallCurve, d, minC, maxC).g;
-    float bCh = sampleDispersed(fragCoord, dir, dispB, wallCurve, d, minC, maxC).b;
+    float rCh = sampleDispersed(magCoord, dir, dispR, wallCurve, d, minC, maxC).r;
+    float gCh = sampleDispersed(magCoord, dir, dispG, wallCurve, d, minC, maxC).g;
+    float bCh = sampleDispersed(magCoord, dir, dispB, wallCurve, d, minC, maxC).b;
     float3 rgb = float3(rCh, gCh, bCh);
 
-    // Crystal-clear Apple Liquid Loupe optical grade: saturate(150%) brightness(1.06) contrast(1.05)
-    rgb = applySaturation(rgb, 1.50);
-    rgb *= 1.06;
-    rgb = (rgb - 0.5) * 1.05 + 0.5;
+    // Bright crystal-clear WhatsApp iOS Liquid Droplet optical grade (never milky/blurry inside!)
+    rgb = applySaturation(rgb, 1.54);
+    rgb *= 1.09;
+    rgb = (rgb - 0.5) * 1.06 + 0.5;
     rgb = clamp(rgb, 0.0, 1.0);
 
-    // Top white & bottom cyan optical glints
+    // Vivid directional RGB prismatic rainbow dispersion ring strictly on the curved bezel edge
+    if (wallCurve > 0.04 && chromatic > 0.25) {
+        float prismAmt = clamp(chromatic / 10.0, 0.0, 2.0) * wallCurve * 0.42 * m;
+        float dirBias = clamp((outVec.x * 0.78 + outVec.y * 0.45) * 0.5 + 0.5, 0.0, 1.0);
+        float3 coolCyan = float3(0.26, 0.86, 1.00);
+        float3 warmPrism = float3(1.00, 0.46, 0.34);
+        float3 midMint = float3(0.45, 0.98, 0.78);
+        float3 rainbow = (dirBias < 0.5)
+            ? mix(coolCyan, midMint, dirBias * 2.0)
+            : mix(midMint, warmPrism, (dirBias - 0.5) * 2.0);
+        rgb = clamp(rgb + rainbow * prismAmt, 0.0, 1.0);
+    }
+
+    // Top white & bottom cyan optical droplet glints
     float nx = clamp((p.x + halfW) / (2.0 * halfW), 0.0, 1.0);
     float ny = clamp((p.y + halfH) / (2.0 * halfH), 0.0, 1.0);
 
-    float topD = length(float2((nx - 0.5) / 0.45, (ny - 0.04) / 0.24));
-    float topBase = clamp(1.0 - topD / 0.60, 0.0, 1.0);
-    float topGlow = (topBase > 0.0001 ? pow(topBase, 1.5) : 0.0) * ((overLight > 0.5) ? 0.22 : 0.16);
+    float topD = length(float2((nx - 0.5) / 0.46, (ny - 0.04) / 0.23));
+    float topBase = clamp(1.0 - topD / 0.62, 0.0, 1.0);
+    float topGlow = (topBase > 0.0001 ? pow(topBase, 1.45) : 0.0) * ((overLight > 0.5) ? 0.26 : 0.22);
     rgb = mix(rgb, float3(1.0), topGlow);
 
     float botD = length(float2((nx - 0.5) / 0.425, (ny - 0.96) / 0.21));
     float botBase = clamp(1.0 - botD / 0.55, 0.0, 1.0);
-    float botGlow = (botBase > 0.0001 ? pow(botBase, 1.5) : 0.0) * 0.10;
-    float3 cyanBounce = float3(200.0 / 255.0, 235.0 / 255.0, 1.0);
+    float botGlow = (botBase > 0.0001 ? pow(botBase, 1.5) : 0.0) * 0.13;
+    float3 cyanBounce = float3(196.0 / 255.0, 238.0 / 255.0, 1.0);
     rgb = mix(rgb, cyanBounce, botGlow);
 
     // Subtle inset edge shadow
@@ -341,8 +360,9 @@ fun Modifier.auroraDockPillBackdropEffect(
     touchPtYPx: Float,
     rippleProgress: Float,
     rippleEnergy: Float,
+    enabled: Boolean = true,
 ): Modifier {
-    if (widthPx <= 1f || heightPx <= 1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+    if (!enabled || widthPx <= 1f || heightPx <= 1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
         return this
     }
     val blurRadiusPx = (config.barBlur * density * 1.15f).coerceIn(0f, 96f)

@@ -74,6 +74,23 @@ object LrcParser {
         return TrackLyrics(lines = adjusted, isSynced = true, source = source)
     }
 
+    /**
+     * Builds clean unsynced plain lyrics (used by Tier-2 LRCLIB plain match & Tier-3 YouTube Music native lyrics).
+     * Never fabricates fake timestamps: `timeSeconds` stays `null` and `isSynced = false`.
+     */
+    fun buildPlainTrackLyrics(plainLyrics: String?, source: String): TrackLyrics? {
+        if (plainLyrics.isNullOrBlank()) return null
+        val cleaned = plainLyrics
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (cleaned.size < 4) return null
+        val lines = cleaned.mapIndexed { idx, text ->
+            LyricLine(id = idx, timeSeconds = null, text = text)
+        }
+        return TrackLyrics(lines = lines, isSynced = false, source = source)
+    }
+
     fun findActiveIndex(lines: List<LyricLine>, currentSeconds: Double): Int {
         var active = -1
         for (i in lines.indices) {

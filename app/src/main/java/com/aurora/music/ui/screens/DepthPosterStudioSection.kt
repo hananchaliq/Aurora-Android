@@ -218,7 +218,7 @@ fun DepthPosterStudioContent(
         }
     }
 
-    // Live Photo Floating-Panels-Only 3D preview ticker (smooth 30fps with cached static backdrop!)
+    // Live Photo Living Parallax 3D preview ticker (smooth 30fps, 4.0s cyclic loop matching MP4 export 1:1!)
     LaunchedEffect(liveMotionPreview) {
         if (!liveMotionPreview) {
             livePhase = 0f
@@ -226,8 +226,8 @@ fun DepthPosterStudioContent(
         }
         val startMs = System.currentTimeMillis()
         while (isActive && liveMotionPreview) {
-            val elapsed = (System.currentTimeMillis() - startMs) % 3200L
-            livePhase = elapsed / 3200f
+            val elapsed = (System.currentTimeMillis() - startMs) % 4000L
+            livePhase = elapsed / 4000f
             delay(33L)
         }
     }
@@ -1068,10 +1068,10 @@ fun DepthPosterStudioContent(
                                 updateTargetCards { it.copy(progress = v / 100f) }
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Tanda Disukai (Spotify ✓)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Ikon Hati Disukai (♡)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                 AuroraSwitch(
                                     checked = refCard?.liked ?: true,
-                                    activeColor = AuroraColors.SpotifyGreen,
+                                    activeColor = AuroraColors.Rose,
                                     onCheckedChange = { v -> updateTargetCards { it.copy(liked = v) } },
                                 )
                             }
@@ -1090,13 +1090,6 @@ fun DepthPosterStudioContent(
                             }
                             StudioSliderRow("Blur Latar Foto", scene.bgBlur, 0f..32f, "${scene.bgBlur.roundToInt()}px") { v ->
                                 scene = scene.copy(bgBlur = v)
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Watermark Ikon Aurora (Tengah Atas)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                AuroraSwitch(
-                                    checked = scene.showWatermark,
-                                    onCheckedChange = { scene = scene.copy(showWatermark = it) },
-                                )
                             }
                         }
 

@@ -20,6 +20,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -84,6 +86,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -96,12 +99,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -121,7 +127,6 @@ import coil.compose.AsyncImage
 import com.aurora.music.data.GuitarChordService
 import com.aurora.music.data.LrcParser
 import com.aurora.music.model.AudioEQPreset
-import com.aurora.music.model.AudioEffectTemplate
 import com.aurora.music.model.AudioToneFilterMode
 import com.aurora.music.model.LyricsTranslateLang
 import com.aurora.music.model.RepeatMode
@@ -136,7 +141,6 @@ import com.aurora.music.ui.theme.AuroraColors
 import com.aurora.music.ui.theme.auroraTactileClickable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -182,6 +186,12 @@ fun FullPlayerScreen(
         state.spatial8DEnabled ||
         state.reverbWet > 0.01f ||
         state.toneFilterMode != AudioToneFilterMode.OFF
+    val rawAudioEnergy by vm.audioEnergy.collectAsState()
+    val beatGlow by animateFloatAsState(
+        targetValue = if (state.isPlaying) rawAudioEnergy.coerceIn(0f, 1f) else 0f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+        label = "playerBeatGlow",
+    )
 
     // Breathing blurred album cover ambient backdrop
     val infinite = rememberInfiniteTransition(label = "ambientBackdrop")
@@ -225,11 +235,11 @@ fun FullPlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val s = if (state.isPlaying) ambientScale else 1.18f
+                        val s = if (state.isPlaying) ambientScale + beatGlow * 0.032f else 1.18f
                         scaleX = s
                         scaleY = s
                         translationX = if (state.isPlaying) ambientDriftX else 0f
-                        alpha = 0.72f
+                        alpha = (0.70f + beatGlow * 0.14f).coerceAtMost(0.88f)
                     }
                     .blur(54.dp),
             )
@@ -243,6 +253,23 @@ fun FullPlayerScreen(
                             colors = listOf(Color(0x553A4422), Color(0x381E2434), Color(0xFF06070A)),
                             center = Offset(320f, 380f),
                             radius = 960f,
+                        ),
+                    ),
+            )
+        }
+        // Subtle real beat-reactive ambient aura behind artwork (strictly 0% when paused!)
+        if (state.isPlaying && beatGlow > 0.02f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                AuroraColors.Cyan.copy(alpha = (0.14f * beatGlow).coerceIn(0f, 0.16f)),
+                                AuroraColors.Iris.copy(alpha = (0.08f * beatGlow).coerceIn(0f, 0.10f)),
+                                Color.Transparent,
+                            ),
+                            radius = 920f,
                         ),
                     ),
             )
@@ -280,35 +307,29 @@ fun FullPlayerScreen(
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Tutup pemutar", tint = Color.White, modifier = Modifier.size(24.dp))
                 }
 
-                // Codec + Tempo/Speed Badge (Exact iOS dark obsidian smoky glass pill!)
+                // Clean Brand Pill: "Aurora Music" (replaces technical HLS AAC / OPUS jargon!)
                 Row(
                     modifier = Modifier
                         .auroraTactileClickable(pressedScale = 0.94f, onClick = onOpenAudioFX)
                         .clip(CircleShape)
                         .background(Color(0x6612141B))
                         .border(0.85.dp, Color(0x2AFFFFFF), CircleShape)
-                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Box(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(if (isOffline) AuroraColors.Mint else AuroraColors.Cyan),
+                            .background(if (hasActiveFx) AuroraColors.Mint else AuroraColors.Cyan),
                     )
-                    val speedLabel = if (state.playbackRate == 1.0f) "AD-FREE" else String.format(Locale.US, "%.2fx", state.playbackRate)
-                    val badgeCore = if (state.effectTemplate != AudioEffectTemplate.ORIGINAL) {
-                        state.effectTemplate.label.uppercase()
-                    } else {
-                        state.streamBadge.substringBefore("•").trim().ifBlank { "AAC" }
-                    }
                     Text(
-                        text = "$badgeCore • $speedLabel",
-                        color = Color.White.copy(alpha = 0.94f),
-                        fontSize = 10.5.sp,
+                        text = "Aurora Music",
+                        color = Color.White.copy(alpha = 0.96f),
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
+                        letterSpacing = 0.4.sp,
                         maxLines = 1,
                     )
                 }
@@ -325,7 +346,23 @@ fun FullPlayerScreen(
                             .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(12.dp)),
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Poster 3D & Story Studio", color = Color.White, fontSize = 13.5.sp) },
+                            text = { Text("Efek Suara", color = Color.White, fontSize = 13.5.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Equalizer, null, tint = AuroraColors.Cyan, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                showTopMenu = false
+                                onOpenAudioFX()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Lirik", color = Color.White, fontSize = 13.5.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Lyrics, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                showTopMenu = false
+                                mode = if (mode == 1) 0 else 1
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Poster 3D", color = Color.White, fontSize = 13.5.sp) },
                             leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, tint = AuroraColors.Cyan, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 showTopMenu = false
@@ -333,9 +370,25 @@ fun FullPlayerScreen(
                             },
                         )
                         DropdownMenuItem(
+                            text = { Text("Antrean", color = Color.White, fontSize = 13.5.sp) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                showTopMenu = false
+                                showQueueSheet = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Tambah ke Playlist...", color = Color.White, fontSize = 13.5.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = AuroraColors.Iris, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                showTopMenu = false
+                                vm.openPlaylistPicker(track)
+                            },
+                        )
+                        DropdownMenuItem(
                             text = {
                                 Text(
-                                    if (state.listenRoom.isActive) "Dengar Bersama (${state.listenRoom.roomCode})" else "Dengar Bersama (Ruang Sync)",
+                                    if (state.listenRoom.isActive) "Dengar Bareng (${state.listenRoom.roomCode})" else "Dengar Bareng",
                                     color = Color.White,
                                     fontSize = 13.5.sp,
                                 )
@@ -344,14 +397,6 @@ fun FullPlayerScreen(
                             onClick = {
                                 showTopMenu = false
                                 onOpenListenTogether()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("EQ 5-Band, Tempo & Crossfade", color = Color.White, fontSize = 13.5.sp) },
-                            leadingIcon = { Icon(Icons.Rounded.Equalizer, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                showTopMenu = false
-                                onOpenAudioFX()
                             },
                         )
                         DropdownMenuItem(
@@ -382,7 +427,7 @@ fun FullPlayerScreen(
                         }
                         if (isOffline) {
                             DropdownMenuItem(
-                                text = { Text("Hapus File Offline", color = AuroraColors.Rose, fontSize = 13.5.sp) },
+                                text = { Text("Hapus Offline", color = AuroraColors.Rose, fontSize = 13.5.sp) },
                                 leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = AuroraColors.Rose, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showTopMenu = false
@@ -391,7 +436,7 @@ fun FullPlayerScreen(
                             )
                         } else {
                             DropdownMenuItem(
-                                text = { Text("Unduh Offline", color = Color.White, fontSize = 13.5.sp) },
+                                text = { Text("Simpan Offline", color = Color.White, fontSize = 13.5.sp) },
                                 leadingIcon = { Icon(Icons.Rounded.DownloadForOffline, null, tint = AuroraColors.Mint, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showTopMenu = false
@@ -514,29 +559,11 @@ fun FullPlayerScreen(
                 when (activeMode) {
                     0 -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val dragScale = 1.0f - (abs(animatedDragX) / 1400f).coerceAtMost(0.06f)
-                        AsyncImage(
-                            model = track.upgradedArtworkUrl(),
-                            contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
+                        // Attach gesture pointerInput on an untransformed parent container so graphicsLayer translation/rotation never causes coordinate jitter
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.92f)
                                 .aspectRatio(1f)
-                                .graphicsLayer {
-                                    val s = coverPlayScale * dragScale
-                                    scaleX = s
-                                    scaleY = s
-                                    translationX = animatedDragX * 0.65f
-                                    rotationY = (animatedDragX / 16f).coerceIn(-16f, 16f)
-                                    cameraDistance = 14f * density
-                                }
-                                .shadow(
-                                    elevation = if (state.isPlaying) 28.dp else 14.dp,
-                                    shape = RoundedCornerShape(24.dp),
-                                    ambientColor = Color.Black,
-                                    spotColor = Color.Black,
-                                )
-                                .clip(RoundedCornerShape(24.dp))
-                                .border(0.85.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
                                 .pointerInput(track.id) {
                                     detectTapGestures(
                                         onDoubleTap = {
@@ -564,7 +591,31 @@ fun FullPlayerScreen(
                                         onDragCancel = { dragOffsetX = 0f },
                                     )
                                 },
-                        )
+                        ) {
+                            AsyncImage(
+                                model = track.upgradedArtworkUrl(),
+                                contentDescription = track.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val s = coverPlayScale * dragScale
+                                        scaleX = s
+                                        scaleY = s
+                                        translationX = animatedDragX * 0.65f
+                                        rotationY = (animatedDragX / 16f).coerceIn(-16f, 16f)
+                                        cameraDistance = 14f * density
+                                    }
+                                    .shadow(
+                                        elevation = if (state.isPlaying) 28.dp else 14.dp,
+                                        shape = RoundedCornerShape(24.dp),
+                                        ambientColor = Color.Black,
+                                        spotColor = Color.Black,
+                                    )
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .border(0.85.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp)),
+                            )
+                        }
 
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showHeartBurst,
@@ -619,21 +670,17 @@ fun FullPlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
+                        AuroraSmoothMarqueeText(
                             text = track.title,
                             color = Color.White,
-                            fontSize = 22.sp,
+                            fontSizeSp = 22f,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                         )
-                        Text(
+                        AuroraSmoothMarqueeText(
                             text = track.artist,
                             color = AuroraColors.TextSecondary,
-                            fontSize = 16.sp,
+                            fontSizeSp = 15.5f,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                         state.playbackError?.let { err ->
                             Row(
@@ -647,6 +694,21 @@ fun FullPlayerScreen(
                                 Text("$err • Ketuk coba lagi", color = AuroraColors.Rose, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                    }
+
+                    PlayerGlassCircleButton(
+                        size = 44.dp,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            vm.openPlaylistPicker(track)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlaylistAdd,
+                            contentDescription = "Tambah ke Playlist",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp),
+                        )
                     }
 
                     PlayerGlassCircleButton(
@@ -824,72 +886,82 @@ fun FullPlayerScreen(
                     }
                 }
 
-                // Exact iOS 6-Icon Bottom Dark Smoky Liquid Glass Utility Capsule (`05_player.png` 1:1!)
+                // Clean 6-Action Beginner-Friendly Indonesian Utility Capsule
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
-                        .clip(CircleShape)
+                        .height(60.dp)
+                        .clip(RoundedCornerShape(30.dp))
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color(0x6E161820), Color(0x88101218)),
                             ),
                         )
-                        .border(0.85.dp, Color(0x28FFFFFF), CircleShape)
-                        .padding(horizontal = 8.dp),
+                        .border(0.85.dp, Color(0x28FFFFFF), RoundedCornerShape(30.dp))
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     UtilityBarIcon(
                         icon = Icons.Rounded.Lyrics,
-                        contentDescription = "Lirik",
+                        label = "Lirik",
                         tint = if (mode == 1) AuroraColors.Cyan else Color.White.copy(alpha = 0.88f),
                         onClick = { mode = if (mode == 1) 0 else 1 },
                         modifier = Modifier.weight(1f),
                     )
                     UtilityBarIcon(
                         icon = Icons.Rounded.AutoAwesomeMotion,
-                        contentDescription = "Poster 3D AI",
+                        label = "Poster 3D",
                         tint = Color.White.copy(alpha = 0.88f),
                         onClick = { onOpenPoster(track) },
                         modifier = Modifier.weight(1f),
                     )
                     UtilityBarIcon(
                         icon = Icons.Rounded.Groups,
-                        contentDescription = "Dengar Bersama",
+                        label = "Bareng",
                         tint = if (state.listenRoom.isActive) AuroraColors.Mint else Color.White.copy(alpha = 0.88f),
                         onClick = onOpenListenTogether,
                         modifier = Modifier.weight(1f),
                     )
                     UtilityBarIcon(
                         icon = Icons.Rounded.Tune,
-                        contentDescription = "Audio FX",
+                        label = "Efek Suara",
                         tint = if (hasActiveFx) AuroraColors.Cyan else Color.White.copy(alpha = 0.88f),
                         onClick = onOpenAudioFX,
                         modifier = Modifier.weight(1f),
                     )
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(52.dp)
                             .auroraTactileClickable(pressedScale = 0.88f) {
                                 if (isOffline) vm.removeOffline(track.id) else vm.downloadOffline(track)
                             },
-                        contentAlignment = Alignment.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         if (isDownloading) {
                             CircularProgressIndicator(color = AuroraColors.Cyan, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                         } else {
                             Icon(
                                 imageVector = if (isOffline) Icons.Rounded.CheckCircle else Icons.Rounded.ArrowCircleDown,
-                                contentDescription = "Unduh offline",
+                                contentDescription = "Offline",
                                 tint = if (isOffline) AuroraColors.Mint else Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(21.dp),
+                                modifier = Modifier.size(19.dp),
                             )
                         }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Offline",
+                            color = if (isOffline) AuroraColors.Mint else Color.White.copy(alpha = 0.76f),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     UtilityBarIcon(
                         icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                        contentDescription = "Antrean putar",
+                        label = "Antrean",
                         tint = if (showQueueSheet) AuroraColors.Cyan else Color.White.copy(alpha = 0.88f),
                         onClick = { showQueueSheet = true },
                         modifier = Modifier.weight(1f),
@@ -1012,19 +1084,72 @@ private fun PlayerGlassCircleButton(
 @Composable
 private fun UtilityBarIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String,
+    label: String,
     tint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    Column(
         modifier = modifier
-            .height(46.dp)
+            .height(52.dp)
             .auroraTactileClickable(pressedScale = 0.88f, onClick = onClick),
-        contentAlignment = Alignment.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = tint.copy(alpha = 0.88f),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.15).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AuroraSmoothMarqueeText(
+    text: String,
+    color: Color,
+    fontSizeSp: Float,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = fontSizeSp.sp,
+        fontWeight = fontWeight,
+        maxLines = 1,
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val fadePx = 18.dp.toPx().coerceAtMost(size.width * 0.14f)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startX = size.width - fadePx,
+                        endX = size.width,
+                    ),
+                    topLeft = Offset(size.width - fadePx, 0f),
+                    size = Size(fadePx, size.height),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+            .basicMarquee(
+                iterations = Int.MAX_VALUE,
+                repeatDelayMillis = 2200,
+                initialDelayMillis = 1200,
+                spacing = MarqueeSpacing(36.dp),
+                velocity = 34.dp,
+            ),
+    )
 }
 
 @Composable
@@ -1176,9 +1301,13 @@ private fun SyncedLyricsStage(
     vm: AuroraViewModel,
     onOpenPoster: () -> Unit,
 ) {
-    val lines = state.lyrics?.lines.orEmpty()
+    val lyricsObj = state.lyrics
+    val lines = lyricsObj?.lines.orEmpty()
+    val isSynced = lyricsObj?.isSynced == true
     val adjustedTime = (state.currentTimeSeconds + state.lyricsTimingOffsetSeconds).coerceAtLeast(0.0)
-    val activeIdx = remember(lines, adjustedTime) { LrcParser.findActiveIndex(lines, adjustedTime) }
+    val activeIdx = remember(lines, isSynced, adjustedTime) {
+        if (isSynced) LrcParser.findActiveIndex(lines, adjustedTime) else -1
+    }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var viewportHeightPx by remember { mutableIntStateOf(0) }
@@ -1196,8 +1325,8 @@ private fun SyncedLyricsStage(
             userPausedAutoScroll = false
         }
     }
-    LaunchedEffect(activeIdx, track.id, lines.size, userPausedAutoScroll) {
-        if (!userPausedAutoScroll && activeIdx in lines.indices) {
+    LaunchedEffect(activeIdx, isSynced, track.id, lines.size, userPausedAutoScroll) {
+        if (isSynced && !userPausedAutoScroll && activeIdx in lines.indices) {
             val centerOffset = -(viewportHeightPx * 0.34f).roundToInt()
             isProgrammaticScroll = true
             try {
@@ -1214,7 +1343,7 @@ private fun SyncedLyricsStage(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(LyricsTranslateLang.OFF to "Asli", LyricsTranslateLang.ID to "ID", LyricsTranslateLang.EN to "EN").forEach { (lang, label) ->
                     val sel = state.translateLang == lang
                     Box(
@@ -1225,6 +1354,26 @@ private fun SyncedLyricsStage(
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                     ) {
                         Text(label, color = if (sel) Color.Black else Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (lyricsObj != null && lyricsObj.source.isNotBlank()) {
+                    val badgeLabel = when {
+                        lyricsObj.source.equals("Lirik YT Music", ignoreCase = true) -> "Lirik YT Music"
+                        lyricsObj.isSynced -> "Sinkron"
+                        else -> lyricsObj.source
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (lyricsObj.isSynced) AuroraColors.Cyan.copy(alpha = 0.18f) else Color(0x24FFFFFF))
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            color = if (lyricsObj.isSynced) AuroraColors.Cyan else Color.White.copy(alpha = 0.85f),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
@@ -1246,35 +1395,75 @@ private fun SyncedLyricsStage(
         } else if (lines.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "Lirik tersinkronisasi tidak tersedia untuk lagu ini.",
+                    text = "Lirik tidak tersedia untuk lagu ini.",
                     color = Color.White.copy(alpha = 0.65f),
                     fontSize = 14.sp,
                     textAlign = TextAlign.Center,
                 )
             }
         } else {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().onSizeChanged { viewportHeightPx = it.height }) {
+            // Soft iOS-style vertical top & bottom fade masks on scrolling lyrics viewport
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onSizeChanged { viewportHeightPx = it.height }
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val fadeH = 34.dp.toPx().coerceAtMost(size.height * 0.18f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black),
+                                startY = 0f,
+                                endY = fadeH,
+                            ),
+                            topLeft = Offset.Zero,
+                            size = Size(size.width, fadeH),
+                            blendMode = BlendMode.DstIn,
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(Color.Black, Color.Transparent),
+                                startY = size.height - fadeH,
+                                endY = size.height,
+                            ),
+                            topLeft = Offset(0f, size.height - fadeH),
+                            size = Size(size.width, fadeH),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
                 LazyColumn(
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 20.dp, bottom = 110.dp),
+                    contentPadding = PaddingValues(top = 28.dp, bottom = 110.dp),
                 ) {
                     itemsIndexed(lines, key = { idx, item -> "${track.id}_${item.id}_$idx" }) { idx, line ->
-                        val isActive = idx == activeIdx
-                        val isPast = activeIdx >= 0 && idx < activeIdx
+                        val isActive = isSynced && idx == activeIdx
+                        val isPast = isSynced && activeIdx >= 0 && idx < activeIdx
                         val lineStart = line.timeSeconds ?: 0.0
                         val lineEnd = lines.getOrNull(idx + 1)?.timeSeconds ?: (lineStart + 4.2)
                         val lineSpan = (lineEnd - lineStart).coerceAtLeast(0.8)
-                        val lineProgress = ((adjustedTime - lineStart) / lineSpan).toFloat().coerceIn(0f, 1f)
+                        val lineProgress = if (isSynced) ((adjustedTime - lineStart) / lineSpan).toFloat().coerceIn(0f, 1f) else 1f
 
                         val lineScale by animateFloatAsState(
-                            targetValue = if (isActive) 1.02f else 0.97f,
-                            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                            targetValue = when {
+                                !isSynced -> 1.0f
+                                isActive -> 1.035f
+                                else -> 0.96f
+                            },
+                            animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessLow),
                             label = "lyricScale",
                         )
                         val lineAlpha by animateFloatAsState(
-                            targetValue = if (isActive) 1f else if (abs(idx - activeIdx) <= 1) 0.56f else 0.34f,
-                            animationSpec = tween(240),
+                            targetValue = when {
+                                !isSynced -> 0.92f
+                                isActive -> 1f
+                                abs(idx - activeIdx) <= 1 -> 0.58f
+                                else -> 0.34f
+                            },
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow),
                             label = "lyricAlpha",
                         )
 
@@ -1288,7 +1477,7 @@ private fun SyncedLyricsStage(
                                 }
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (isActive) Color(0x1CFFFFFF) else Color.Transparent)
-                                .clickable {
+                                .clickable(enabled = line.timeSeconds != null) {
                                     line.timeSeconds?.let { jumpTo ->
                                         userPausedAutoScroll = false
                                         vm.seekAndPlay(jumpTo)
@@ -1296,24 +1485,34 @@ private fun SyncedLyricsStage(
                                 }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                         ) {
-                            KaraokeWordHighlightedText(
-                                text = line.text,
-                                isActive = isActive,
-                                isPast = isPast,
-                                lineProgress = lineProgress,
-                                fontSizeSp = if (isActive) 22f else 17f,
-                            )
+                            if (isSynced) {
+                                KaraokeWordHighlightedText(
+                                    text = line.text,
+                                    isActive = isActive,
+                                    isPast = isPast,
+                                    lineProgress = lineProgress,
+                                    fontSizeSp = if (isActive) 22f else 17f,
+                                )
+                            } else {
+                                Text(
+                                    text = line.text,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 18.sp,
+                                    lineHeight = 25.sp,
+                                )
+                            }
                             val tr = state.translatedLines?.getOrNull(idx)
                             if (state.translateLang != LyricsTranslateLang.OFF && !tr.isNullOrBlank()) {
                                 Spacer(Modifier.height(3.dp))
-                                Text(tr, color = if (isActive) AuroraColors.Cyan else AuroraColors.Cyan.copy(alpha = 0.55f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(tr, color = if (isActive || !isSynced) AuroraColors.Cyan else AuroraColors.Cyan.copy(alpha = 0.55f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = userPausedAutoScroll && activeIdx in lines.indices,
+                    visible = isSynced && userPausedAutoScroll && activeIdx in lines.indices,
                     enter = fadeIn() + scaleIn(initialScale = 0.9f),
                     exit = fadeOut() + scaleOut(targetScale = 0.9f),
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
@@ -1434,7 +1633,10 @@ private fun GuitarChordStage(
             modifier = Modifier.align(Alignment.CenterHorizontally),
         )
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(chordChart.lines) { line ->
+            itemsIndexed(
+                chordChart.lines,
+                key = { idx, line -> "${idx}_${line.timeSeconds ?: -1.0}_${line.segments.firstOrNull()?.words.orEmpty().hashCode()}" },
+            ) { _, line ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

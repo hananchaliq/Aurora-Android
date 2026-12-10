@@ -57,3 +57,19 @@
 # ---- AndroidX Security Crypto / Tink ----
 -dontwarn com.google.crypto.tink.**
 -keep class com.google.crypto.tink.shaded.protobuf.** { *; }
+
+# ---- Aurora v1.5.0 Serialization Models (AURORA_SYNC_V2, Listen Together Relay/LAN, Update Checker) ----
+-keep class com.aurora.music.data.AuroraCloudSync$** { *; }
+-keep class com.aurora.music.data.ListenRelay* { *; }
+-keep class com.aurora.music.data.ListenSync* { *; }
+-keep class com.aurora.music.data.LanWsMessage { *; }
+-keep class com.aurora.music.data.LanWsMessage$** { *; }
+-keep class com.aurora.music.data.RemoteSyncPayload { *; }
+-keep class com.aurora.music.data.RemoteSyncPayload$** { *; }
+-keep class com.aurora.music.data.UpdateFeed* { *; }
+-keep class com.aurora.music.data.UpdatePlatform* { *; }
+
+# ---- Aurora Application & System Dynamic Island Overlay Service ----
+-keep class com.aurora.music.AuroraApplication { *; }
+-keep class com.aurora.music.player.AuroraDynamicIslandService { *; }
+-keep class com.aurora.music.player.AuroraDynamicIslandBridge { *; }

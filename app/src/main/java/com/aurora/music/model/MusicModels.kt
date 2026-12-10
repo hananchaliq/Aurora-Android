@@ -14,11 +14,17 @@ data class Track(
     val playlistId: String? = null,
     val isExplicit: Boolean = false,
     val playCountEstimate: Long? = null,
+    val source: String? = null,
+    val spotifyId: String? = null,
 ) {
+    val isSpotifyCatalog: Boolean
+        get() = source.equals("spotify", ignoreCase = true) ||
+            (source.isNullOrBlank() && (!spotifyId.isNullOrBlank() || id.startsWith("sp_")))
+
     fun upgradedArtworkUrl(): String {
         val raw = thumbnailURL
         if (raw.isNullOrBlank()) {
-            return "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+            return if (isSpotifyCatalog) "" else "https://i.ytimg.com/vi/$id/hqdefault.jpg"
         }
         return if (raw.contains("googleusercontent.com")) {
             raw.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w800-h800-l90-rj")
@@ -73,6 +79,8 @@ data class LocalPlaylist(
     val title: String,
     val tracks: List<Track> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = createdAt,
+    val remotePlaylistId: String? = null,
 )
 
 @Serializable
@@ -110,6 +118,7 @@ data class PlayHistoryEntry(
     val id: String,
     val track: Track,
     val playedAt: Long,
+    val listenedSeconds: Int = 0,
 )
 
 @Serializable
@@ -134,6 +143,11 @@ enum class QueueSource { HOME, SEARCH, PLAYLIST, LIBRARY }
 @Serializable
 enum class AudioQuality { HIGH, BALANCED, DATA_SAVER }
 enum class SearchFilter { SONGS, PLAYLISTS, ALBUMS, ARTISTS }
+enum class SearchSource(val label: String) {
+    ALL("Semua"),
+    YOUTUBE("YT Music"),
+    SPOTIFY("Spotify"),
+}
 enum class LyricsTranslateLang { OFF, ID, EN }
 
 @Serializable
@@ -298,11 +312,10 @@ data class DepthPosterScene(
     val stickers: List<DepthEmojiSticker> = emptyList(),
     val cardTheme: PosterCardTheme = PosterCardTheme.AUTO,
     val bgBlur: Float = 0f,
-    val liquidIntensity: Float = 0.80f,
+    val liquidIntensity: Float = 0.84f,
     val glintStrength: Float = 0.92f,
-    val subjectShadow: Float = 0.74f,
+    val subjectShadow: Float = 0.86f,
     val depthCutoutEnabled: Boolean = true,
-    val showWatermark: Boolean = true,
 ) {
     companion object {
         /**
@@ -447,26 +460,43 @@ data class DepthPosterScene(
 
 @Serializable
 data class LiquidGlassConfig(
-    val refraction: Float = 13f,
-    val chromatic: Float = 6f,
-    val bezelWidth: Float = 20f,
+    val refraction: Float = 18f,
+    val chromatic: Float = 10f,
+    val bezelWidth: Float = 26f,
     val barBlur: Float = 7f,
-    val tintOpacity: Float = 38f,
+    val tintOpacity: Float = 36f,
     val saturation: Float = 220f,
-    val loupePop: Float = 1.06f,
-    val jelly: Float = 0.70f,
+    val loupePop: Float = 1.18f,
+    val jelly: Float = 0.85f,
     val alwaysShowLens: Boolean = false,
     val overLight: Boolean = false,
     val labels: List<String> = listOf("Beranda", "Cari", "Pustaka", "Kamu"),
 )
 
+enum class ListenMode(val label: String) {
+    INTERNET("Internet"),
+    LAN("Wi-Fi LAN"),
+}
+
 data class ListenRoomState(
     val isActive: Boolean = false,
     val isHost: Boolean = false,
+    val mode: ListenMode = ListenMode.INTERNET,
     val roomCode: String = "",
     val hostAddress: String = "",
+    val shareUrl: String = "",
+    val deepLinkUrl: String = "",
     val peersCount: Int = 0,
-    val statusMessage: String = "Siap memulai sesi Dengar Bersama di jaringan Wi-Fi lokal.",
+    val clockOffsetMs: Long = 0L,
+    val lastDriftMs: Long = 0L,
+    val statusMessage: String = "Buat ruang atau masukkan kode AUR-XXXX untuk dengar bareng lintas Android, iOS & Windows.",
+)
+
+data class BatchDownloadState(
+    val playlistId: String,
+    val total: Int,
+    val completed: Int,
+    val failed: Int = 0,
 )
 
 fun formatDuration(seconds: Double): String {

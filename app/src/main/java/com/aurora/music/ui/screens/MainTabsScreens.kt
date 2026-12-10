@@ -1,5 +1,12 @@
 package com.aurora.music.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -78,9 +85,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -96,13 +105,16 @@ import com.aurora.music.model.LocalPlaylist
 import com.aurora.music.model.MusicCollectionItem
 import com.aurora.music.model.QueueSource
 import com.aurora.music.model.SearchFilter
+import com.aurora.music.model.SearchSource
 import com.aurora.music.model.Track
 import com.aurora.music.player.AuroraUiState
 import com.aurora.music.player.AuroraViewModel
 import com.aurora.music.ui.components.AuroraCollectionCard
 import com.aurora.music.ui.components.AuroraSquareTrackCard
 import com.aurora.music.ui.components.AuroraTrackRow
+import com.aurora.music.ui.components.AuroraUpdateBanner
 import com.aurora.music.ui.components.LiquidLoupePhysics
+import com.aurora.music.ui.components.PlaylistCollageArtwork
 import com.aurora.music.ui.components.StreakBannerCard
 import com.aurora.music.ui.theme.AuroraColors
 import com.aurora.music.ui.theme.AuroraHairlineDivider
@@ -110,14 +122,244 @@ import com.aurora.music.ui.theme.AuroraSwitch
 import com.aurora.music.ui.theme.auroraTactileClickable
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
-private fun greetingText(): String {
-    val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    return when (h) {
-        in 4..10 -> "Selamat pagi"
-        in 11..14 -> "Selamat siang"
-        in 15..18 -> "Selamat sore"
-        else -> "Selamat malam"
+internal enum class TimeGreetingPeriod(val label: String) {
+    MORNING("Selamat Pagi"),
+    NOON("Selamat Siang"),
+    AFTERNOON("Selamat Sore"),
+    NIGHT("Selamat Malam"),
+}
+
+internal fun currentGreetingPeriod(hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): TimeGreetingPeriod {
+    return when (hourOfDay) {
+        in 4..10 -> TimeGreetingPeriod.MORNING
+        in 11..14 -> TimeGreetingPeriod.NOON
+        in 15..18 -> TimeGreetingPeriod.AFTERNOON
+        else -> TimeGreetingPeriod.NIGHT
+    }
+}
+
+internal fun extractGreetingFirstName(displayName: String?): String? {
+    val raw = displayName?.trim()?.removePrefix("@").orEmpty()
+    if (raw.isBlank()) return null
+    if (raw.equals("YouTube Music", ignoreCase = true) ||
+        raw.equals("Mode Tamu", ignoreCase = true) ||
+        raw.equals("Google", ignoreCase = true)
+    ) {
+        return null
+    }
+    val token = raw.split(Regex("\\s+")).firstOrNull()?.trim(',', '.', '!', '?').orEmpty()
+    return token.takeIf { it.isNotBlank() }?.take(16)
+}
+
+internal fun formatHomeGreetingHeadline(
+    isSignedIn: Boolean,
+    displayName: String?,
+    period: TimeGreetingPeriod = currentGreetingPeriod(),
+): String {
+    if (!isSignedIn) return period.label
+    val first = extractGreetingFirstName(displayName)
+    return if (first != null) "${period.label}, $first" else period.label
+}
+
+@Composable
+private fun AnimatedTelegramGreetingEmoji(
+    period: TimeGreetingPeriod,
+    modifier: Modifier = Modifier,
+) {
+    val infinite = rememberInfiniteTransition(label = "telegramGreetingEmoji")
+    val spinDeg by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(12_000, easing = LinearEasing), AnimRepeatMode.Restart),
+        label = "sunSpin",
+    )
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(3_200, easing = LinearEasing), AnimRepeatMode.Restart),
+        label = "emojiPhase",
+    )
+    val pulse by infinite.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(1_800, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
+        label = "emojiPulse",
+    )
+
+    Canvas(modifier = modifier.size(34.dp)) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+
+        when (period) {
+            TimeGreetingPeriod.MORNING, TimeGreetingPeriod.NOON -> {
+                val isNoon = period == TimeGreetingPeriod.NOON
+                val coreR = w * (if (isNoon) 0.25f else 0.23f)
+                // Soft warm radial sunlight aura
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(if (isNoon) 0x70FFE066 else 0x62FFB84D),
+                            Color(0x00FFB84D),
+                        ),
+                        center = Offset(cx, cy),
+                        radius = w * 0.52f * pulse,
+                    ),
+                    radius = w * 0.52f * pulse,
+                    center = Offset(cx, cy),
+                )
+                // 8 Rotating Rounded Sun Rays
+                rotate(degrees = spinDeg, pivot = Offset(cx, cy)) {
+                    val rayCount = 8
+                    val innerR = coreR + w * 0.08f
+                    val outerR = coreR + w * (if (isNoon) 0.21f else 0.17f) * (0.94f + 0.06f * pulse)
+                    for (i in 0 until rayCount) {
+                        val ang = (i * 2.0 * PI / rayCount)
+                        val cosA = cos(ang).toFloat()
+                        val sinA = sin(ang).toFloat()
+                        drawLine(
+                            color = if (isNoon) Color(0xFFFFD84D) else Color(0xFFFFBA49),
+                            start = Offset(cx + cosA * innerR, cy + sinA * innerR),
+                            end = Offset(cx + cosA * outerR, cy + sinA * outerR),
+                            strokeWidth = w * 0.075f,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+                // Glowing Sun Sphere + glossy top highlight
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFFF5B8), Color(0xFFFFC933), Color(0xFFFF8F1F)),
+                        center = Offset(cx - coreR * 0.25f, cy - coreR * 0.28f),
+                        radius = coreR * 1.45f,
+                    ),
+                    radius = coreR,
+                    center = Offset(cx, cy),
+                )
+            }
+
+            TimeGreetingPeriod.AFTERNOON -> {
+                val driftX = sin(phase.toDouble()).toFloat() * w * 0.07f
+                val bobY = cos(phase.toDouble()).toFloat() * h * 0.04f
+                val sunCx = cx + w * 0.14f
+                val sunCy = cy - h * 0.08f + bobY
+                val sunR = w * 0.24f
+
+                // Warm coral-gold sunset glow
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x66FF7B47), Color(0x00FF7B47)),
+                        center = Offset(sunCx, sunCy),
+                        radius = w * 0.48f * pulse,
+                    ),
+                    radius = w * 0.48f * pulse,
+                    center = Offset(sunCx, sunCy),
+                )
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0xFFFFCA61), Color(0xFFFF6D3B)),
+                        startY = sunCy - sunR,
+                        endY = sunCy + sunR,
+                    ),
+                    radius = sunR,
+                    center = Offset(sunCx, sunCy),
+                )
+
+                // Drifting Fluffy Warm-Tinted Cumulus Cloud in front of sunset
+                val cloudCx = cx - w * 0.06f + driftX
+                val cloudBaseY = cy + h * 0.22f
+                val cloudColor = Color(0xFFF4ECFF)
+                drawCircle(color = cloudColor, radius = w * 0.17f, center = Offset(cloudCx - w * 0.14f, cloudBaseY - h * 0.08f))
+                drawCircle(color = Color(0xFFFFF8FF), radius = w * 0.21f, center = Offset(cloudCx + w * 0.02f, cloudBaseY - h * 0.14f))
+                drawCircle(color = Color(0xFFEDE4FA), radius = w * 0.15f, center = Offset(cloudCx + w * 0.18f, cloudBaseY - h * 0.06f))
+                drawLine(
+                    color = cloudColor,
+                    start = Offset(cloudCx - w * 0.18f, cloudBaseY - h * 0.01f),
+                    end = Offset(cloudCx + w * 0.19f, cloudBaseY - h * 0.01f),
+                    strokeWidth = h * 0.19f,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            TimeGreetingPeriod.NIGHT -> {
+                val rockDeg = sin(phase.toDouble()).toFloat() * 7f
+                // Soft lunar aura
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x45FFE58F), Color(0x00FFE58F)),
+                        center = Offset(cx - w * 0.06f, cy + h * 0.02f),
+                        radius = w * 0.46f * pulse,
+                    ),
+                    radius = w * 0.46f * pulse,
+                    center = Offset(cx - w * 0.06f, cy + h * 0.02f),
+                )
+
+                // Rocking Golden Crescent Moon
+                rotate(degrees = rockDeg, pivot = Offset(cx - w * 0.06f, cy + h * 0.04f)) {
+                    val mx = cx - w * 0.06f
+                    val my = cy + h * 0.04f
+                    val r = w * 0.31f
+                    val moonPath = Path().apply {
+                        moveTo(mx + r * 0.15f, my - r * 0.96f)
+                        cubicTo(mx - r * 0.85f, my - r * 0.80f, mx - r * 0.96f, my + r * 0.48f, mx - r * 0.12f, my + r * 0.92f)
+                        cubicTo(mx + r * 0.42f, my + r * 1.06f, mx + r * 0.88f, my + r * 0.68f, mx + r * 0.92f, my + r * 0.30f)
+                        cubicTo(mx + r * 0.30f, my + r * 0.56f, mx - r * 0.34f, my + r * 0.02f, mx - r * 0.14f, my - r * 0.54f)
+                        cubicTo(mx - r * 0.06f, my - r * 0.74f, mx + r * 0.04f, my - r * 0.86f, mx + r * 0.15f, my - r * 0.96f)
+                        close()
+                    }
+                    drawPath(
+                        path = moonPath,
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color(0xFFFFF4B8), Color(0xFFFFCE45), Color(0xFFF5A623)),
+                            start = Offset(mx - r, my - r),
+                            end = Offset(mx + r, my + r),
+                        ),
+                    )
+                    // Expressive subtle Telegram-style blinking sleepy eye on moon
+                    val blinkCycle = sin((phase * 0.5f).toDouble()).toFloat()
+                    val isBlinking = blinkCycle > 0.92f
+                    val eyeX = mx - r * 0.34f
+                    val eyeY = my + r * 0.12f
+                    if (isBlinking) {
+                        drawLine(
+                            color = Color(0xFF4A3106),
+                            start = Offset(eyeX - w * 0.04f, eyeY),
+                            end = Offset(eyeX + w * 0.04f, eyeY),
+                            strokeWidth = w * 0.036f,
+                            cap = StrokeCap.Round,
+                        )
+                    } else {
+                        drawCircle(color = Color(0xFF4A3106), radius = w * 0.036f, center = Offset(eyeX, eyeY))
+                    }
+                }
+
+                // 3 Out-of-Phase Twinkling 4-Point Stars
+                val stars = listOf(
+                    Triple(cx + w * 0.26f, cy - h * 0.24f, 0.0f),
+                    Triple(cx + w * 0.36f, cy + h * 0.02f, 2.1f),
+                    Triple(cx + w * 0.04f, cy - h * 0.34f, 4.2f),
+                )
+                stars.forEachIndexed { idx, (sx, sy, offsetRad) ->
+                    val tw = (0.35f + 0.65f * (0.5f + 0.5f * sin((phase * 2.0f + offsetRad).toDouble()).toFloat()))
+                    val sr = w * (if (idx == 0) 0.105f else 0.075f) * tw
+                    val starColor = if (idx == 1) Color(0xFF8BE9FD).copy(alpha = tw) else Color(0xFFFFF2B2).copy(alpha = tw)
+                    val sp = Path().apply {
+                        moveTo(sx, sy - sr)
+                        quadraticTo(sx, sy, sx + sr, sy)
+                        quadraticTo(sx, sy, sx, sy + sr)
+                        quadraticTo(sx, sy, sx - sr, sy)
+                        quadraticTo(sx, sy, sx, sy - sr)
+                        close()
+                    }
+                    drawPath(path = sp, color = starColor)
+                }
+            }
+        }
     }
 }
 
@@ -221,8 +463,12 @@ fun HomeScreen(
             contentPadding = PaddingValues(top = 8.dp, bottom = bottomInset),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Exact iOS Clean Non-Overlapping Header ("Beranda" eyebrow + 30sp Bold Greeting)
+            // Clean Non-Overlapping Header ("Beranda" eyebrow + Time-Aware Greeting + Telegram-Style Animated Emoji)
             item {
+                val period = remember { currentGreetingPeriod() }
+                val headline = remember(state.session.isSignedIn, state.session.displayName, period) {
+                    formatHomeGreetingHeadline(state.session.isSignedIn, state.session.displayName, period)
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -236,12 +482,32 @@ fun HomeScreen(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = greetingText(),
-                        color = Color.White,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.6).sp,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = headline,
+                            color = Color.White,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.6).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        AnimatedTelegramGreetingEmoji(period = period)
+                    }
+                }
+            }
+
+            // Automatic In-App Update Banner (dismissible, once per session / 24h throttle)
+            state.availableUpdate?.let { update ->
+                item {
+                    AuroraUpdateBanner(
+                        update = update,
+                        onDismiss = { vm.dismissAvailableUpdate() },
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
             }
@@ -441,6 +707,7 @@ fun HomeScreen(
                                     onEnqueueNext = { vm.enqueueNext(track) },
                                     onAppendToQueue = { vm.appendToQueue(track) },
                                     onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(track, plId) },
+                                    onOpenAddToPlaylist = { vm.openPlaylistPicker(track) },
                                     onRemoveOffline = { vm.removeOffline(track.id) },
                                 )
                             }
@@ -580,7 +847,7 @@ fun SearchScreen(
                 }
             }
 
-            // Capsule Segmented Toggle: YouTube | Perangkat
+            // Capsule Segmented Toggle: Online | Perangkat
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -589,7 +856,7 @@ fun SearchScreen(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                listOf("YouTube", "Perangkat").forEachIndexed { idx, label ->
+                listOf("Online", "Perangkat").forEachIndexed { idx, label ->
                     val selected = scopeIdx == idx
                     Box(
                         modifier = Modifier
@@ -610,8 +877,58 @@ fun SearchScreen(
                 }
             }
 
-            // Capsule Filter Pills (shown when YouTube + non-empty query)
-            if (scopeIdx == 0 && state.searchQuery.isNotBlank()) {
+            // Dual-Source Music Catalog Switcher Chips: Semua | YT Music | Spotify
+            if (scopeIdx == 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SearchSource.entries.forEach { src ->
+                        val selected = state.searchSource == src
+                        val isSpotify = src == SearchSource.SPOTIFY
+                        Row(
+                            modifier = Modifier
+                                .auroraTactileClickable(pressedScale = 0.94f) {
+                                    vm.updateSearch(state.searchQuery, state.searchFilter, src)
+                                }
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        selected && isSpotify -> AuroraColors.SpotifyGreen
+                                        selected -> Color.White
+                                        else -> AuroraColors.Surface
+                                    },
+                                )
+                                .border(
+                                    width = 0.7.dp,
+                                    color = if (selected) Color.Transparent else AuroraColors.HairlineBorder,
+                                    shape = CircleShape,
+                                )
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (isSpotify) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) Color.Black else AuroraColors.SpotifyGreen),
+                                )
+                            }
+                            Text(
+                                text = src.label,
+                                color = if (selected) Color.Black else Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Capsule Filter Pills (shown when Online + non-Spotify-only + non-empty query)
+            if (scopeIdx == 0 && state.searchSource != SearchSource.SPOTIFY && state.searchQuery.isNotBlank()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SearchFilter.entries) { filter ->
                         val selected = state.searchFilter == filter
@@ -680,6 +997,7 @@ fun SearchScreen(
                                 onEnqueueNext = { vm.enqueueNext(track) },
                                 onAppendToQueue = { vm.appendToQueue(track) },
                                 onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(track, plId) },
+                                onOpenAddToPlaylist = { vm.openPlaylistPicker(track) },
                                 onRemoveOffline = { vm.removeOffline(track.id) },
                             )
                         }
@@ -743,6 +1061,7 @@ fun SearchScreen(
                                 onEnqueueNext = { vm.enqueueNext(track) },
                                 onAppendToQueue = { vm.appendToQueue(track) },
                                 onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(track, plId) },
+                                onOpenAddToPlaylist = { vm.openPlaylistPicker(track) },
                                 onRemoveOffline = { vm.removeOffline(track.id) },
                             )
                         }
@@ -804,8 +1123,22 @@ fun SearchScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             WaveformSearchIcon(tint = AuroraColors.TextTertiary, modifier = Modifier.size(44.dp))
-                            Text("Cari di YouTube Music", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            Text("Temukan jutaan lagu, slowed, remix, album, dan playlist bebas iklan.", color = AuroraColors.TextSecondary, fontSize = 12.sp, textAlign = TextAlign.Center)
+                            Text(
+                                text = when (state.searchSource) {
+                                    SearchSource.SPOTIFY -> "Cari Katalog Spotify"
+                                    SearchSource.YOUTUBE -> "Cari di YouTube Music"
+                                    SearchSource.ALL -> "Cari di YT Music & Spotify"
+                                },
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Temukan jutaan lagu dari katalog YT Music & Spotify — ketuk 1x langsung putar bebas iklan.",
+                                color = AuroraColors.TextSecondary,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
                 }
@@ -845,6 +1178,7 @@ fun SearchScreen(
                                 onEnqueueNext = { vm.enqueueNext(track) },
                                 onAppendToQueue = { vm.appendToQueue(track) },
                                 onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(track, plId) },
+                                onOpenAddToPlaylist = { vm.openPlaylistPicker(track) },
                                 onRemoveOffline = { vm.removeOffline(track.id) },
                             )
                         }
@@ -988,17 +1322,38 @@ fun LibraryScreen(
                             letterSpacing = (-0.6).sp,
                         )
                         Row(
-                            modifier = Modifier
-                                .auroraTactileClickable(pressedScale = 0.94f, onClick = onOpenSpotifyImporter)
-                                .clip(CircleShape)
-                                .background(Color(0x291CBA54))
-                                .border(0.8.dp, Color(0x521FDB66), CircleShape)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.CloudDownload, null, tint = Color(0xFF1FDB66), modifier = Modifier.size(15.dp))
-                            Text("Impor Spotify", color = Color(0xFF1FDB66), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier
+                                    .auroraTactileClickable(pressedScale = 0.94f) {
+                                        newPlaylistName = ""
+                                        syncToYt = state.session.isSignedIn
+                                        showCreatePlaylistSheet = true
+                                    }
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Rounded.Add, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                Text("Buat Playlist", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .auroraTactileClickable(pressedScale = 0.94f, onClick = onOpenSpotifyImporter)
+                                    .clip(CircleShape)
+                                    .background(Color(0x291CBA54))
+                                    .border(0.8.dp, Color(0x521FDB66), CircleShape)
+                                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, null, tint = Color(0xFF1FDB66), modifier = Modifier.size(15.dp))
+                                Text("Spotify", color = Color(0xFF1FDB66), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
@@ -1149,20 +1504,12 @@ fun LibraryScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(AuroraColors.Elevated),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    val thumb = pl.tracks.firstOrNull()?.upgradedArtworkUrl()
-                                    if (thumb != null) {
-                                        AsyncImage(model = thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    } else {
-                                        Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.55f))
-                                    }
-                                }
+                                PlaylistCollageArtwork(
+                                    tracks = pl.tracks,
+                                    modifier = Modifier.size(52.dp),
+                                    cornerRadius = 10.dp,
+                                    iconSize = 22.dp,
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(pl.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("${pl.tracks.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.sp)
@@ -1314,6 +1661,7 @@ fun LibraryScreen(
                                     onEnqueueNext = { vm.enqueueNext(track) },
                                     onAppendToQueue = { vm.appendToQueue(track) },
                                     onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(track, plId) },
+                                    onOpenAddToPlaylist = { vm.openPlaylistPicker(track) },
                                     onRemoveOffline = { vm.removeOffline(track.id) },
                                 )
                             }
@@ -1394,6 +1742,7 @@ fun LibraryScreen(
                                     onEnqueueNext = { vm.enqueueNext(rec.track) },
                                     onAppendToQueue = { vm.appendToQueue(rec.track) },
                                     onAddToPlaylist = { plId -> vm.addTrackToLocalPlaylist(rec.track, plId) },
+                                    onOpenAddToPlaylist = { vm.openPlaylistPicker(rec.track) },
                                     onRemoveOffline = { vm.removeOffline(rec.id) },
                                 )
                             }
@@ -1544,21 +1893,14 @@ private fun SmartPlaylistGridCard(
         modifier = modifier.auroraTactileClickable(pressedScale = 0.955f, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Box(
+        PlaylistCollageArtwork(
+            tracks = playlist.tracks,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(AuroraColors.Surface),
-            contentAlignment = Alignment.Center,
-        ) {
-            val thumb = playlist.tracks.firstOrNull()?.upgradedArtworkUrl()
-            if (thumb != null) {
-                AsyncImage(model = thumb, contentDescription = playlist.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            } else {
-                Icon(Icons.Rounded.QueueMusic, null, tint = Color.White.copy(alpha = 0.50f), modifier = Modifier.size(36.dp))
-            }
-        }
+                .aspectRatio(1f),
+            cornerRadius = 14.dp,
+            iconSize = 36.dp,
+        )
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(playlist.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${playlist.tracks.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.sp)

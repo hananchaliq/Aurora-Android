@@ -64,6 +64,8 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         private set
     var isAnimating: Boolean by mutableStateOf(false)
         private set
+    var isInteracting: Boolean by mutableStateOf(false)
+        private set
 
     // Interactive finger-touch liquid ripple & tactile press feedback
     var touchRippleX: Float by mutableFloatStateOf(0f)
@@ -187,6 +189,7 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
 
     fun setMiniPlayerPressed(pressed: Boolean, xDp: Float? = null, yDp: Float? = null) {
         isMiniPlayerPressed = pressed
+        isInteracting = isPointerDown || isDragging || isMiniPlayerPressed
         if (pressed && xDp != null && yDp != null) {
             triggerTouchRipple(xDp, yDp, 0.92f)
         } else {
@@ -206,6 +209,7 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         if (!isPointerDown) {
             isPointerDown = true
             isDragging = false
+            isInteracting = true
             startXDp = localXDp
             val left = localXToPillLeft(localXDp)
             val pressedIdx = slotIndexForPillLeft(left)
@@ -219,6 +223,7 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
 
         if (!isDragging && abs(localXDp - startXDp) > 4f) {
             isDragging = true
+            isInteracting = true
         }
 
         if (isDragging) {
@@ -238,6 +243,7 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         isPointerDown = false
         val wasDragging = isDragging
         isDragging = false
+        isInteracting = isMiniPlayerPressed
 
         val left = localXToPillLeft(localXDp)
         val targetIdx = slotIndexForPillLeft(left)
@@ -261,6 +267,7 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         if (!isPointerDown) return
         isPointerDown = false
         isDragging = false
+        isInteracting = isMiniPlayerPressed
         hoveredIndex = null
         posTargetDp = activeIndex * tabWidthDp
         isAnimating = true
@@ -324,8 +331,8 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         morphVel = morphVelNext.toFloat()
         morph += morphVel * dt
 
-        // 3. Velocity-Driven Jelly Squash & Stretch Spring
-        val desiredSquash = min(0.26, (speed / 1550.0) * jelly.toDouble())
+        // 3. Velocity-Driven Jelly Squash & Stretch Spring (WhatsApp iOS droplet elasticity)
+        val desiredSquash = min(0.30, (speed / 1380.0) * jelly.toDouble())
         val squashVelNext = (squashVel + (desiredSquash - squash) * 300.0 * dt) * exp(-19.0 * dt)
         squashVel = squashVelNext.toFloat()
         squash += squashVel * dt

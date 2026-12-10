@@ -5,12 +5,15 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.aurora.music.data.AuroraCloudSync
+import com.aurora.music.data.AuroraUpdateChecker
 import com.aurora.music.data.GuitarChordService
+import com.aurora.music.data.ListenTogetherManager
 import com.aurora.music.data.LrcParser
 import com.aurora.music.data.LyricsAndSpotifyService
 import com.aurora.music.data.MP4DurationNormalizer
 import com.aurora.music.data.OfflineAndStatsStore
 import com.aurora.music.data.PersistedAuroraState
+import com.aurora.music.data.SpotifyCatalogService
 import com.aurora.music.data.YTMusicClient
 import com.aurora.music.model.AudioEQPreset
 import com.aurora.music.model.AudioEffectTemplate
@@ -21,19 +24,21 @@ import com.aurora.music.model.DepthPosterScene
 import com.aurora.music.model.LiquidGlassConfig
 import com.aurora.music.model.LocalPlaylist
 import com.aurora.music.model.LyricLine
+import com.aurora.music.model.OfflineTrackRecord
+import com.aurora.music.model.PlayHistoryEntry
 import com.aurora.music.model.PlaybackMoodPreset
 import com.aurora.music.model.PosterAspect
 import com.aurora.music.model.PosterTemplate
 import com.aurora.music.model.RepeatMode
 import com.aurora.music.model.Track
-import com.aurora.music.model.TrackLyrics
 import com.aurora.music.model.TrackPlayStat
 import com.aurora.music.model.formatDuration
 import com.aurora.music.player.AuroraSpatialAudioProcessor
 import com.aurora.music.player.AuroraViewModel
 import com.aurora.music.player.SmartQueueCurator
 import com.aurora.music.ui.components.LiquidLoupePhysics
-import com.aurora.music.ui.components.resolveDynamicIslandLyricLine
+import com.aurora.music.ui.screens.TimeGreetingPeriod
+import com.aurora.music.ui.screens.formatHomeGreetingHeadline
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -83,14 +88,14 @@ class AuroraUnitTests {
     @Test
     fun liquidGlassDefaultsMatchExactReferenceSettings() {
         val cfg = LiquidGlassConfig()
-        assertEquals(13f, cfg.refraction, 0.01f)
-        assertEquals(6f, cfg.chromatic, 0.01f)
-        assertEquals(20f, cfg.bezelWidth, 0.01f)
+        assertEquals(18f, cfg.refraction, 0.01f)
+        assertEquals(10f, cfg.chromatic, 0.01f)
+        assertEquals(26f, cfg.bezelWidth, 0.01f)
         assertEquals(7f, cfg.barBlur, 0.01f)
-        assertEquals(38f, cfg.tintOpacity, 0.01f)
+        assertEquals(36f, cfg.tintOpacity, 0.01f)
         assertEquals(220f, cfg.saturation, 0.01f)
-        assertEquals(1.06f, cfg.loupePop, 0.01f)
-        assertEquals(0.70f, cfg.jelly, 0.01f)
+        assertEquals(1.18f, cfg.loupePop, 0.01f)
+        assertEquals(0.85f, cfg.jelly, 0.01f)
         assertFalse(cfg.alwaysShowLens)
         assertFalse(cfg.overLight)
     }
@@ -345,11 +350,15 @@ class AuroraUnitTests {
         assertFalse(legacy.pitchShiftWithSpeed)
         assertEquals(2, legacy.crossfadeSeconds)
         assertTrue(legacy.sponsorBlockEnabled)
-        assertTrue(legacy.dynamicIslandLyricsEnabled)
+        assertTrue(legacy.dynamicIslandEnabled)
+        assertEquals(80, legacy.maxImageCacheMb)
+        assertEquals(500, legacy.maxOfflineMb)
+        assertTrue(legacy.deletedPlaylistIds.isEmpty())
+        assertTrue(legacy.removedPlaylistTracks.isEmpty())
         assertTrue(legacy.autoplayEnabled)
         assertEquals(0f, legacy.lyricsTimingOffsetSeconds, 0.001f)
 
-        // Full v1.4.0 AudioFX + playback settings round-trip
+        // Full v1.5.0 AudioFX + Dynamic Island + cache limit settings round-trip
         val customized = PersistedAuroraState(
             quality = AudioQuality.DATA_SAVER,
             eqPreset = AudioEQPreset.CUSTOM,
@@ -363,7 +372,8 @@ class AuroraUnitTests {
             pitchShiftWithSpeed = true,
             crossfadeSeconds = 5,
             sponsorBlockEnabled = false,
-            dynamicIslandLyricsEnabled = false,
+            dynamicIslandEnabled = false,
+            maxImageCacheMb = 150,
             autoplayEnabled = false,
             lyricsTimingOffsetSeconds = -0.75f,
         )
@@ -394,7 +404,7 @@ class AuroraUnitTests {
 
     @OptIn(UnstableApi::class)
     @Test
-    fun dspSoftLimiterMonoReverbCrossfadeAndDynamicIslandOffset() {
+    fun dspSoftLimiterMonoReverbBeatEnergyMultiSourceLyricsAndGreeting() {
         // 1. Soft-clipping tanh safety limiter: linear below knee, smoothly bounded inside (-1, 1) above knee
         assertEquals(0.45f, AuroraSpatialAudioProcessor.softLimitSample(0.45f), 0.0001f)
         assertEquals(-0.80f, AuroraSpatialAudioProcessor.softLimitSample(-0.80f), 0.0001f)
@@ -411,13 +421,13 @@ class AuroraUnitTests {
         assertTrue(AuroraSpatialAudioProcessor.floatToPcm16(5.0f) <= Short.MAX_VALUE)
         assertTrue(AuroraSpatialAudioProcessor.floatToPcm16(-5.0f) >= Short.MIN_VALUE)
 
-        // 2. Mono reverb tail verification on AuroraSpatialAudioProcessor
+        // 2. Mono reverb tail + real-time beat bass energy emission on AuroraSpatialAudioProcessor
         val processor = AuroraSpatialAudioProcessor()
         processor.configure(AudioProcessor.AudioFormat(44100, 1, C.ENCODING_PCM_16BIT))
         processor.flush()
         processor.updateDSP(spatial8D = false, reverb = 0.55f, toneFilter = AudioToneFilterMode.OFF)
 
-        val totalSamples = 2048
+        val totalSamples = 4096
         val inputBuf = ByteBuffer.allocate(totalSamples * 2).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until totalSamples) {
             val sample = if (i < 16) 24000.toShort() else 0.toShort()
@@ -436,19 +446,63 @@ class AuroraUnitTests {
         }
         assertTrue("Expected audible mono reverb tail after comb delay", tailEnergy > 0L)
 
-        // 3. Dynamic Island lyrics resolution honors lyricsTimingOffsetSeconds identically to FullPlayerScreen
-        val track = Track("trk1", "Test Song", "Test Artist", durationSeconds = 180.0)
-        val lyrics = TrackLyrics(
-            lines = LrcParser.parseLRC("[00:05.00]Baris 1\n[00:10.00]Baris 2\n[00:15.00]Baris 3"),
-            isSynced = true,
-            source = "LRCLIB Synced",
-        )
-        assertEquals("Baris 1", resolveDynamicIslandLyricLine(track, lyrics, currentTimeSeconds = 9.0, lyricsTimingOffsetSeconds = 0f))
-        assertEquals("Baris 2", resolveDynamicIslandLyricLine(track, lyrics, currentTimeSeconds = 9.0, lyricsTimingOffsetSeconds = 1.5f))
-        assertEquals("Baris 1", resolveDynamicIslandLyricLine(track, lyrics, currentTimeSeconds = 10.5, lyricsTimingOffsetSeconds = -1.5f))
-        assertEquals("Baris 1", resolveDynamicIslandLyricLine(track, lyrics, currentTimeSeconds = 0.5, lyricsTimingOffsetSeconds = -2.0f))
+        // Passthrough bass beat energy meter verification
+        processor.updateDSP(spatial8D = false, reverb = 0f, toneFilter = AudioToneFilterMode.OFF)
+        processor.resetEnergy()
+        assertEquals(0f, processor.audioEnergy.value, 0.001f)
+        val bassBuf = ByteBuffer.allocate(totalSamples * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until totalSamples) {
+            val s = (kotlin.math.sin(2.0 * kotlin.math.PI * 80.0 * i / 44100.0) * 26000.0).toInt().toShort()
+            bassBuf.putShort(s)
+        }
+        bassBuf.flip()
+        processor.queueInput(bassBuf)
+        assertTrue("Expected non-zero beat bass energy from 80Hz bass wave", processor.audioEnergy.value > 0.1f)
+        processor.resetEnergy()
+        assertEquals(0f, processor.audioEnergy.value, 0.001f)
 
-        // 4. Crossfade gating & smooth ramp curve
+        // 3. Multi-source lyrics Tier-2 relaxed matching & Tier-3 plain lyrics builder
+        val plain = "Line 1\nLine 2\nLine 3\nLine 4"
+        assertNotNull(
+            LyricsAndSpotifyService.evaluateRelaxedCandidate(
+                candidateTitle = "Blinding Lights",
+                candidateArtist = "The Weeknd",
+                candidateDuration = 225.0,
+                candidateInstrumental = false,
+                syncedLyrics = null,
+                plainLyrics = plain,
+                rawTitle = "Blinding Lights (Radio Edit)",
+                rawArtist = "Weeknd VEVO",
+                targetDuration = 200.0,
+            ),
+        )
+        assertNull(
+            LyricsAndSpotifyService.evaluateRelaxedCandidate(
+                candidateTitle = "Blinding Lights",
+                candidateArtist = "The Weeknd",
+                candidateDuration = 200.0,
+                candidateInstrumental = true,
+                syncedLyrics = null,
+                plainLyrics = plain,
+                rawTitle = "Blinding Lights",
+                rawArtist = "The Weeknd",
+                targetDuration = 200.0,
+            ),
+        )
+        val ytFallback = LrcParser.buildPlainTrackLyrics(plain, "Lirik YT Music")
+        assertNotNull(ytFallback)
+        assertFalse(ytFallback!!.isSynced)
+        assertEquals("Lirik YT Music", ytFallback.source)
+        assertEquals(4, ytFallback.lines.size)
+
+        // 4. Streak zero accuracy (never fake 1 when empty/broken) + Telegram-style Greeting formatter
+        assertEquals(0, AuroraCloudSync.computeStreakFromDayKeys(emptyList(), "2026-12-10"))
+        assertEquals(0, AuroraCloudSync.computeStreakFromDayKeys(listOf("2026-12-01"), "2026-12-10"))
+        assertEquals("Selamat Malam, Hanan", formatHomeGreetingHeadline(true, "Hanan Al-Farizi", TimeGreetingPeriod.NIGHT))
+        assertEquals("Selamat Malam", formatHomeGreetingHeadline(false, "Hanan Al-Farizi", TimeGreetingPeriod.NIGHT))
+        assertEquals("Selamat Pagi", formatHomeGreetingHeadline(true, "YouTube Music", TimeGreetingPeriod.MORNING))
+
+        // 5. Crossfade gating & smooth ramp curve
         assertFalse(AuroraViewModel.shouldCrossfadeOut(0, hasNextInQueue = true, RepeatMode.OFF, autoplayEnabled = true, durationSeconds = 180.0))
         assertFalse(AuroraViewModel.shouldCrossfadeOut(4, hasNextInQueue = false, RepeatMode.OFF, autoplayEnabled = false, durationSeconds = 180.0))
         assertFalse(AuroraViewModel.shouldCrossfadeOut(4, hasNextInQueue = true, RepeatMode.OFF, autoplayEnabled = true, durationSeconds = 5.0))
@@ -457,5 +511,231 @@ class AuroraUnitTests {
         assertEquals(1.0f, AuroraViewModel.computeCrossfadeOutVolume(remainingSeconds = 5.0, crossfadeSeconds = 4), 0.001f)
         assertEquals(0.56f, AuroraViewModel.computeCrossfadeOutVolume(remainingSeconds = 2.0, crossfadeSeconds = 4), 0.01f)
         assertEquals(0.12f, AuroraViewModel.computeCrossfadeOutVolume(remainingSeconds = 0.0, crossfadeSeconds = 4), 0.001f)
+    }
+
+    @Test
+    fun auroraSyncV2RawDeflateRoundTripLegacyV1HistoryMergeTombstonesAndStreakZero() {
+        val t1 = Track("vid1", "After Hours", "The Weeknd", durationSeconds = 361.0, thumbnailURL = "https://img.example/1.jpg")
+        val t2 = Track("vid2", "Starboy", "The Weeknd", durationSeconds = 230.0, thumbnailURL = "https://img.example/2.jpg")
+        val t3 = Track("vid3", "Blinding Lights", "The Weeknd", durationSeconds = 200.0)
+        val t4 = Track("vid4", "Die For You", "The Weeknd", durationSeconds = 260.0)
+
+        // 1. Raw Deflate RFC-1951 round-trip + compression efficiency over uncompressed V1
+        val rawText = ("Aurora Music Sync V2 RFC-1951 Payload " + (1..40).joinToString(",") { "track_$it" }).toByteArray(Charsets.UTF_8)
+        val deflated = AuroraCloudSync.deflateRaw(rawText)
+        assertTrue("Expected raw deflate to shrink JSON payload substantially", deflated.size < rawText.size / 2)
+        val inflated = AuroraCloudSync.inflateRaw(deflated)
+        assertNotNull(inflated)
+        assertEquals(String(rawText, Charsets.UTF_8), String(inflated!!, Charsets.UTF_8))
+        // Truncated deflate stream must fail cleanly when inflater.finished() is false
+        assertNull(AuroraCloudSync.inflateRaw(deflated.copyOf(deflated.size / 2)))
+
+        // Massive tombstone payload must progressively trim to stay <= 4600 chars
+        val heavyTombstones = AuroraCloudSync.PayloadV2(
+            activeDayKeys = (1..365).map { d -> "2026-01-${(d % 28 + 1).toString().padStart(2, '0')}" }.distinct(),
+            deletedPlaylistIds = (1..80).map { "pl_deleted_very_long_identifier_number_$it" },
+            removedPlaylistTracks = (1..24).associate { pl ->
+                "pl_active_$pl" to (1..60).map { tr -> "removed_track_id_${pl}_$tr" }
+            },
+        )
+        assertTrue(AuroraCloudSync.encode(heavyTombstones).length <= 4600)
+
+        // 2. Full PayloadV2 encode/decode + history deduplication by (trackId, minuteBucket) + tombstones
+        val minuteBucketBase = 1_760_000_040_000L // aligned to minute boundary
+        val localState = PersistedAuroraState(
+            activeDayKeys = listOf("2026-12-06", "2026-12-07", "2026-12-08"),
+            streakDays = 3,
+            totalSecondsListened = 1200.0,
+            history = listOf(
+                PlayHistoryEntry("vid1_local", t1, playedAt = minuteBucketBase + 10_000L, listenedSeconds = 45),
+                PlayHistoryEntry("vid2_local", t2, playedAt = minuteBucketBase - 300_000L, listenedSeconds = 180),
+            ),
+            localPlaylists = listOf(
+                LocalPlaylist("pl_keep", "Old Title", listOf(t1, t2), createdAt = 1000L, updatedAt = 1500L),
+                LocalPlaylist("pl_to_delete", "Should Be Deleted", listOf(t3), createdAt = 900L, updatedAt = 900L),
+            ),
+            deletedPlaylistIds = listOf("pl_local_del"),
+            removedPlaylistTracks = mapOf("pl_keep" to listOf("vid4")),
+        )
+
+        val remoteState = PersistedAuroraState(
+            activeDayKeys = listOf("2026-12-08", "2026-12-09", "2026-12-10"),
+            streakDays = 3,
+            totalSecondsListened = 2400.0,
+            history = listOf(
+                // Same track + same minute bucket as local -> must deduplicate & keep larger listenedSeconds (120)
+                PlayHistoryEntry("vid1_remote", t1, playedAt = minuteBucketBase + 25_000L, listenedSeconds = 120),
+                // Distinct track played later -> must sort first
+                PlayHistoryEntry("vid3_remote", t3, playedAt = minuteBucketBase + 120_000L, listenedSeconds = 200),
+            ),
+            localPlaylists = listOf(
+                LocalPlaylist("pl_keep", "Renamed On iOS", listOf(t1, t3, t4), createdAt = 1000L, updatedAt = 5000L, remotePlaylistId = "PL_REMOTE"),
+                LocalPlaylist("pl_local_del", "Deleted Locally", listOf(t2), createdAt = 800L, updatedAt = 800L),
+            ),
+            deletedPlaylistIds = listOf("pl_to_delete"),
+            removedPlaylistTracks = mapOf("pl_keep" to listOf("vid2")),
+        )
+
+        val v2Blob = AuroraCloudSync.encode(AuroraCloudSync.buildPayload(remoteState))
+        assertTrue(v2Blob.startsWith(AuroraCloudSync.PREFIX_V2))
+        assertTrue(AuroraCloudSync.containsSyncBlob(v2Blob))
+        assertTrue(v2Blob.length <= 4600)
+
+        val decodedV2 = AuroraCloudSync.decode("Aurora Vault $v2Blob")
+        assertNotNull(decodedV2)
+        assertEquals(2, decodedV2!!.v)
+        assertEquals(2, decodedV2.history.size)
+
+        val merged = AuroraCloudSync.merge(localState, decodedV2, todayKey = "2026-12-10")
+        // Exact 5 consecutive days (Dec 06..10) across Android + iOS
+        assertEquals(5, merged.streakDays)
+        assertEquals(2400.0, merged.totalSecondsListened, 0.1)
+
+        // History deduplicated (vid1 collapsed into 1 entry with max listenedSeconds=120), sorted descending (vid3, vid1, vid2)
+        assertEquals(3, merged.history.size)
+        assertEquals("vid3", merged.history[0].track.id)
+        assertEquals("vid1", merged.history[1].track.id)
+        assertEquals(120, merged.history[1].listenedSeconds)
+        assertEquals("vid2", merged.history[2].track.id)
+
+        // Playlists: both locally-deleted and remotely-deleted playlists removed; remaining playlist honors newer title & removed track tombstones
+        assertEquals(1, merged.localPlaylists.size)
+        val keptPl = merged.localPlaylists.first()
+        assertEquals("pl_keep", keptPl.id)
+        assertEquals("Renamed On iOS", keptPl.title)
+        assertEquals("PL_REMOTE", keptPl.remotePlaylistId)
+        assertEquals(listOf("vid1", "vid3"), keptPl.tracks.map { it.id })
+        assertTrue(merged.deletedPlaylistIds.containsAll(listOf("pl_local_del", "pl_to_delete")))
+
+        // 3. Backward-compatible Legacy AURORA_SYNC_V1 decoding
+        val legacyV1 = AuroraCloudSync.PayloadV1(
+            v = 1,
+            updatedAt = 9999L,
+            activeDayKeys = listOf("2026-12-09", "2026-12-10"),
+            totalSeconds = 720,
+            playlists = listOf(AuroraCloudSync.CompactPlaylist("pl_v1", "Legacy V1 Mix", 500L)),
+        )
+        val v1Blob = AuroraCloudSync.encodeLegacyV1(legacyV1)
+        assertTrue(v1Blob.startsWith(AuroraCloudSync.PREFIX_V1))
+        assertTrue(AuroraCloudSync.containsSyncBlob(v1Blob))
+        val decodedFromV1 = AuroraCloudSync.decode(v1Blob)
+        assertNotNull(decodedFromV1)
+        assertEquals(2, decodedFromV1!!.v)
+        assertEquals(720, decodedFromV1.totalSeconds)
+        assertEquals(1, decodedFromV1.playlists.size)
+        assertEquals("Legacy V1 Mix", decodedFromV1.playlists.first().title)
+
+        // 4. Streak zero accuracy (empty, stale, yesterday-alive, today-alive)
+        assertEquals(0, AuroraCloudSync.computeStreakFromDayKeys(emptyList(), "2026-12-10"))
+        assertEquals(0, AuroraCloudSync.computeStreakFromDayKeys(listOf("2026-12-07", "2026-12-08"), "2026-12-10"))
+        assertEquals(2, AuroraCloudSync.computeStreakFromDayKeys(listOf("2026-12-08", "2026-12-09"), "2026-12-10"))
+        assertEquals(3, AuroraCloudSync.computeStreakFromDayKeys(listOf("2026-12-08", "2026-12-09", "2026-12-10"), "2026-12-10"))
+    }
+
+    @Test
+    fun listenTogetherNtpClockOffsetZeroGapNudgeAndRoomCodeExtraction() {
+        // 1. NTP clock offset: serverNowMs - (reqStart + reqEnd) / 2
+        assertEquals(250L, ListenTogetherManager.computeNtpClockOffsetMs(serverNowMs = 10_300L, reqStartMs = 10_000L, reqEndMs = 10_100L))
+        assertEquals(-400L, ListenTogetherManager.computeNtpClockOffsetMs(serverNowMs = 9_650L, reqStartMs = 10_000L, reqEndMs = 10_100L))
+
+        // 2. Target position prediction compensating clock offset & elapsed time
+        val predictedPlaying = ListenTogetherManager.predictTargetPositionSeconds(
+            positionSeconds = 30.0,
+            isPlaying = true,
+            updatedAtMs = 100_000L,
+            nowMs = 101_000L,
+            clockOffsetMs = 500L, // server is 500ms ahead -> elapsed = 1.5s
+        )
+        assertEquals(31.5, predictedPlaying, 0.001)
+
+        val predictedPaused = ListenTogetherManager.predictTargetPositionSeconds(
+            positionSeconds = 30.0,
+            isPlaying = false,
+            updatedAtMs = 100_000L,
+            nowMs = 105_000L,
+            clockOffsetMs = 500L,
+        )
+        assertEquals(30.0, predictedPaused, 0.001)
+
+        // 3. Zero-gap micro speed-nudge vs aligned vs hard seek
+        val aligned = ListenTogetherManager.computeZeroGapCorrection(localPositionSeconds = 40.05, predictedTargetSeconds = 40.15, isPlaying = true)
+        assertFalse(aligned.shouldHardSeek)
+        assertEquals(1.0f, aligned.nudgeMultiplier, 0.0001f)
+
+        val behind = ListenTogetherManager.computeZeroGapCorrection(localPositionSeconds = 40.0, predictedTargetSeconds = 40.70, isPlaying = true)
+        assertFalse(behind.shouldHardSeek)
+        assertTrue("Expected positive speed-up nudge in (1.0, 1.015]", behind.nudgeMultiplier in 1.001f..1.015f)
+
+        val ahead = ListenTogetherManager.computeZeroGapCorrection(localPositionSeconds = 40.80, predictedTargetSeconds = 40.0, isPlaying = true)
+        assertFalse(ahead.shouldHardSeek)
+        assertTrue("Expected slight slow-down nudge in [0.985, 1.0)", ahead.nudgeMultiplier in 0.985f..0.999f)
+
+        val largeDrift = ListenTogetherManager.computeZeroGapCorrection(localPositionSeconds = 40.0, predictedTargetSeconds = 43.2, isPlaying = true)
+        assertTrue(largeDrift.shouldHardSeek)
+        assertEquals(1.0f, largeDrift.nudgeMultiplier, 0.0001f)
+        assertEquals(43.2, largeDrift.targetSeekSeconds, 0.001)
+
+        // 4. Room code extraction across bare code, invite URL, and deep link
+        assertEquals("AUR-7X2K", ListenTogetherManager.extractRoomCode("AUR-7X2K"))
+        assertEquals("AUR-7X2K", ListenTogetherManager.extractRoomCode("7x2k"))
+        assertEquals("AUR-7X2K", ListenTogetherManager.extractRoomCode("https://aurora.naan.my.id/listen/AUR-7X2K"))
+        assertEquals("AUR-7X2K", ListenTogetherManager.extractRoomCode("aurora-sync://listen?room=aur-7x2k"))
+        assertNull(ListenTogetherManager.extractRoomCode("AUR-1234567890"))
+        assertNull(ListenTogetherManager.extractRoomCode("not valid!"))
+
+        // 5. Official RFC 6455 Sec-WebSocket-Accept vector
+        assertEquals(
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+            ListenTogetherManager.computeWebSocketAcceptKey("dGhlIHNhbXBsZSBub25jZQ=="),
+        )
+    }
+
+    @Test
+    fun updateCheckerSemVerTrustValidationSpotifyMatcherAndOfflineStorageLimit() {
+        // 1. SemVer comparison
+        assertTrue(AuroraUpdateChecker.isNewerVersion("1.5.1", "1.5.0"))
+        assertTrue(AuroraUpdateChecker.isNewerVersion("v1.10.0", "1.9.9"))
+        assertTrue(AuroraUpdateChecker.isNewerVersion("2.0.0", "1.5.0"))
+        assertFalse(AuroraUpdateChecker.isNewerVersion("v1.5.0", "1.5.0"))
+        assertFalse(AuroraUpdateChecker.isNewerVersion("1.4.9", "1.5.0"))
+        assertFalse(AuroraUpdateChecker.isNewerVersion("bad", "1.5.0"))
+
+        // 2. Strict download URL allowlist validation
+        assertTrue(AuroraUpdateChecker.isTrustedDownloadUrl("https://github.com/naan/Aurora-Android/releases/download/v1.5.1/Aurora-Android-v1.5.1.apk"))
+        assertTrue(AuroraUpdateChecker.isTrustedDownloadUrl("https://aurora.naan.my.id/downloads/Aurora-Android-v1.5.1.apk"))
+        assertFalse(AuroraUpdateChecker.isTrustedDownloadUrl("http://github.com/naan/Aurora-Android/releases"))
+        assertFalse(AuroraUpdateChecker.isTrustedDownloadUrl("https://github.com.evil.com/fake.apk"))
+        assertFalse(AuroraUpdateChecker.isTrustedDownloadUrl("https://evil.example/Aurora.apk"))
+        assertFalse(AuroraUpdateChecker.isTrustedDownloadUrl("javascript:alert(1)"))
+
+        // 3. Spotify Catalog URL parser + YouTube match ranking
+        assertEquals(
+            "0VjIjW4GlUZAMYd2vXMi3b",
+            SpotifyCatalogService.extractSpotifyTrackId("https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b?si=abc"),
+        )
+        val spTrack = Track("sp_1", "Blinding Lights", "The Weeknd", durationSeconds = 200.0, source = "spotify", spotifyId = "1")
+        val resolvedYtTrack = Track("yt_orig", "Blinding Lights", "The Weeknd", durationSeconds = 201.0, source = "ytmusic", spotifyId = "sp123")
+        val legacySpPrefix = Track("sp_raw", "Song", "Artist")
+        assertTrue(spTrack.isSpotifyCatalog)
+        assertTrue(legacySpPrefix.isSpotifyCatalog)
+        assertFalse(resolvedYtTrack.isSpotifyCatalog)
+
+        val ytInst = Track("yt_inst", "Blinding Lights (Instrumental Karaoke)", "Karaoke Channel", durationSeconds = 200.0)
+        val ytOrig = Track("yt_orig", "Blinding Lights", "The Weeknd", durationSeconds = 201.0)
+        val best = SpotifyCatalogService.pickBestYouTubeMatch(spTrack, listOf(ytInst, ytOrig))
+        assertEquals("yt_orig", best?.id)
+
+        // 4. Offline storage auto-limit oldest-first eviction
+        val t = Track("x", "Song", "Artist")
+        val r1 = OfflineTrackRecord("1", t.copy(id = "1"), "/tmp/1.m4a", fileSizeBytes = 100L, downloadedAt = 1000L)
+        val r2 = OfflineTrackRecord("2", t.copy(id = "2"), "/tmp/2.m4a", fileSizeBytes = 100L, downloadedAt = 2000L)
+        val r3 = OfflineTrackRecord("3", t.copy(id = "3"), "/tmp/3.m4a", fileSizeBytes = 100L, downloadedAt = 3000L)
+        val (kept, evicted) = OfflineAndStatsStore.selectOfflineTracksWithinLimit(listOf(r3, r2, r1), maxBytes = 210L)
+        assertEquals(listOf("3", "2"), kept.map { it.id })
+        assertEquals(listOf("1"), evicted.map { it.id })
+
+        val (keptAll, evictedNone) = OfflineAndStatsStore.selectOfflineTracksWithinLimit(listOf(r3, r2, r1), maxBytes = 0L)
+        assertEquals(3, keptAll.size)
+        assertTrue(evictedNone.isEmpty())
     }
 }

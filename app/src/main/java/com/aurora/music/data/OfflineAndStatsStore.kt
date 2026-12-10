@@ -36,7 +36,7 @@ data class PersistedAuroraState(
     val history: List<PlayHistoryEntry> = emptyList(),
     val statsById: Map<String, TrackPlayStat> = emptyMap(),
     val activeDayKeys: List<String> = emptyList(),
-    val streakDays: Int = 1,
+    val streakDays: Int = 0,
     val lastStreakDate: String = "",
     val totalSecondsListened: Double = 0.0,
     val autoSyncAccount: Boolean = true,
@@ -53,9 +53,13 @@ data class PersistedAuroraState(
     val pitchShiftWithSpeed: Boolean = false,
     val crossfadeSeconds: Int = 2,
     val sponsorBlockEnabled: Boolean = true,
-    val dynamicIslandLyricsEnabled: Boolean = true,
+    val dynamicIslandEnabled: Boolean = true,
+    val maxImageCacheMb: Int = 80,
+    val maxOfflineMb: Int = 500,
     val autoplayEnabled: Boolean = true,
     val lyricsTimingOffsetSeconds: Float = 0f,
+    val deletedPlaylistIds: List<String> = emptyList(),
+    val removedPlaylistTracks: Map<String, List<String>> = emptyMap(),
 )
 
 class OfflineAndStatsStore(private val context: Context) {
@@ -161,7 +165,50 @@ class OfflineAndStatsStore(private val context: Context) {
         runCatching { File(localPath).delete() }
     }
 
+    /**
+     * Enforces [maxOfflineMb] by deleting oldest-downloaded offline audio files first.
+     * `maxOfflineMb <= 0` means unlimited ("Tanpa Batas").
+     * Returns `(keptRecords, evictedCount)`.
+     */
+    fun enforceOfflineStorageLimit(
+        tracks: List<OfflineTrackRecord>,
+        maxOfflineMb: Int,
+    ): Pair<List<OfflineTrackRecord>, Int> {
+        if (maxOfflineMb <= 0 || tracks.isEmpty()) return tracks to 0
+        val maxBytes = maxOfflineMb.toLong() * 1024L * 1024L
+        val (kept, evicted) = selectOfflineTracksWithinLimit(tracks, maxBytes)
+        for (rec in evicted) {
+            deleteOfflineFile(rec.localPath)
+        }
+        return kept to evicted.size
+    }
+
     companion object {
+        internal fun selectOfflineTracksWithinLimit(
+            tracks: List<OfflineTrackRecord>,
+            maxBytes: Long,
+        ): Pair<List<OfflineTrackRecord>, List<OfflineTrackRecord>> {
+            if (maxBytes <= 0L || tracks.isEmpty()) return tracks to emptyList()
+            val total = tracks.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+            if (total <= maxBytes) return tracks to emptyList()
+
+            // Sort oldest first so we evict the stalest offline downloads first while preserving newest
+            val oldestFirst = tracks.sortedBy { it.downloadedAt }
+            var currentBytes = total
+            val evictedIds = HashSet<String>()
+            val evicted = mutableListOf<OfflineTrackRecord>()
+            for (rec in oldestFirst) {
+                if (currentBytes <= maxBytes) break
+                // Always keep at least the newest single downloaded track if its file alone > limit
+                if (evicted.size >= tracks.size - 1) break
+                evictedIds.add(rec.id)
+                evicted.add(rec)
+                currentBytes -= rec.fileSizeBytes.coerceAtLeast(0L)
+            }
+            val kept = tracks.filterNot { evictedIds.contains(it.id) }
+            return kept to evicted
+        }
+
         internal fun isMp4AudioFormat(mimeType: String, badge: String = ""): Boolean {
             val mime = mimeType.lowercase(Locale.US)
             if (mime.contains("webm") || mime.contains("opus") || mime.contains("ogg")) return false

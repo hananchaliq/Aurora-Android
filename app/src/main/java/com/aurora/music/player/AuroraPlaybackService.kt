@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import kotlinx.coroutines.flow.StateFlow
 
 class AuroraPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
@@ -40,6 +41,12 @@ object AuroraPlayerHolder {
     private var exoPlayer: ExoPlayer? = null
 
     val spatialProcessor: AuroraSpatialAudioProcessor = AuroraSpatialAudioProcessor()
+
+    val audioEnergy: StateFlow<Float> = spatialProcessor.audioEnergy
+
+    fun resetAudioEnergy() {
+        spatialProcessor.resetEnergy()
+    }
 
     fun getOrCreatePlayer(context: Context): ExoPlayer {
         return exoPlayer ?: synchronized(this) {

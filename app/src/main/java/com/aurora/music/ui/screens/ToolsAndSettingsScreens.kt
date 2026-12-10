@@ -1,8 +1,13 @@
 package com.aurora.music.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -34,11 +39,16 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +68,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.aurora.music.model.AudioEQPreset
 import com.aurora.music.model.AudioEffectTemplate
 import com.aurora.music.model.AudioToneFilterMode
+import com.aurora.music.model.ListenMode
 import com.aurora.music.model.PlaybackMoodPreset
 import com.aurora.music.model.Track
 import com.aurora.music.player.AuroraUiState
@@ -385,16 +397,6 @@ fun AudioFXScreen(state: AuroraUiState, vm: AuroraViewModel, onClose: () -> Unit
 
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Dynamic Island Lirik Melayang", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("Tampilkan kapsul lirik aktif di bagian atas layar.", color = AuroraColors.TextSecondary, fontSize = 11.sp)
-                        }
-                        AuroraSwitch(checked = state.dynamicIslandLyricsEnabled, onCheckedChange = { vm.setDynamicIslandLyrics(it) })
-                    }
-
-                    AuroraHairlineDivider()
-
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(modifier = Modifier.weight(1f)) {
                             Text("SponsorBlock (Lewati Non-Musik)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             Text("Otomatis melompati segmen sponsor dan intro non-musik.", color = AuroraColors.TextSecondary, fontSize = 11.sp)
                         }
@@ -549,7 +551,7 @@ fun LiquidGlassSettingsScreen(state: AuroraUiState, vm: AuroraViewModel, onClose
                     GlassSliderRow("Saturation", "${cfg.saturation.roundToInt()}%", cfg.saturation, 100f..220f) { v ->
                         vm.updateLiquidGlass { it.copy(saturation = v) }
                     }
-                    GlassSliderRow("Ukuran Keluar Lensa (Pop)", String.format(Locale.US, "%.2fx", cfg.loupePop), cfg.loupePop, 0.95f..1.25f) { v ->
+                    GlassSliderRow("Ukuran Keluar Lensa (Pop)", String.format(Locale.US, "%.2fx", cfg.loupePop), cfg.loupePop, 0.95f..1.35f) { v ->
                         vm.updateLiquidGlass { it.copy(loupePop = v) }
                     }
                     GlassSliderRow("Elastisitas Jelly Motion", String.format(Locale.US, "%.2f", cfg.jelly), cfg.jelly, 0f..2.0f) { v ->
@@ -647,13 +649,28 @@ private fun GlassSliderRow(
 }
 
 // ============================================================================
-// DENGAR BERSAMA (Matte Obsidian iOS Style)
+// DENGAR BERSAMA — CROSS-OS ZERO-GAP (INTERNET ROOM + UNIFIED LAN WEBSOCKET)
 // ============================================================================
 
 @Composable
 fun ListenTogetherScreen(state: AuroraUiState, vm: AuroraViewModel, onClose: () -> Unit) {
-    var hostAddr by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val room = state.listenRoom
+    var selectedMode by remember(room.isActive, room.mode) {
+        mutableStateOf(if (room.isActive) room.mode else ListenMode.INTERNET)
+    }
+    var internetCode by remember { mutableStateOf(state.pendingDeepLinkRoomCode.orEmpty()) }
+    var lanHostAddr by remember { mutableStateOf("") }
+    var lanCode by remember { mutableStateOf("") }
+    var copiedNotice by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.pendingDeepLinkRoomCode) {
+        val pending = state.pendingDeepLinkRoomCode
+        if (!pending.isNullOrBlank()) {
+            selectedMode = ListenMode.INTERNET
+            internetCode = pending
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -663,7 +680,11 @@ fun ListenTogetherScreen(state: AuroraUiState, vm: AuroraViewModel, onClose: () 
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Rounded.Groups, null, tint = AuroraColors.Mint, modifier = Modifier.size(24.dp))
                 Text("Dengar Bersama", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp)
@@ -680,26 +701,221 @@ fun ListenTogetherScreen(state: AuroraUiState, vm: AuroraViewModel, onClose: () 
             }
         }
 
-        Text(state.listenRoom.statusMessage, color = AuroraColors.TextSecondary, fontSize = 13.5.sp)
+        // Mode Switcher: Internet (Default) | Wi-Fi LAN
+        if (!room.isActive) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(AuroraColors.Surface)
+                    .border(0.7.dp, AuroraColors.HairlineBorder, CircleShape)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ListenMode.entries.forEach { mode ->
+                    val active = selectedMode == mode
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (active) Color.White else Color.Transparent)
+                            .clickable { selectedMode = mode }
+                            .padding(vertical = 9.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (mode == ListenMode.INTERNET) Icons.Rounded.Public else Icons.Rounded.Wifi,
+                            contentDescription = null,
+                            tint = if (active) Color.Black else AuroraColors.TextSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = if (mode == ListenMode.INTERNET) "Internet (Lintas OS)" else "Wi-Fi LAN",
+                            color = if (active) Color.Black else AuroraColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
 
-        if (state.listenRoom.isActive) {
+        Text(room.statusMessage, color = AuroraColors.TextSecondary, fontSize = 13.sp)
+
+        // External Deep Link Confirmation Banner (safe 1-tap opt-in instead of hijacking active playback)
+        val pendingInviteCode = state.pendingDeepLinkRoomCode
+        if (!room.isActive && !pendingInviteCode.isNullOrBlank()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(AuroraColors.Surface)
-                    .border(0.75.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp))
+                    .border(0.9.dp, AuroraColors.Cyan.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("Kode Ruang: ${state.listenRoom.roomCode}", color = AuroraColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                Text("Alamat Host: ${state.listenRoom.hostAddress}", color = Color.White, fontSize = 13.5.sp)
-                Text("Pendengar Aktif: ${state.listenRoom.peersCount}", color = AuroraColors.Mint, fontSize = 13.5.sp)
+                Text("Undangan Ruang Dengar Bersama", color = AuroraColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Kamu diundang bergabung ke ruang $pendingInviteCode. Konfirmasi untuk menyinkronkan pemutaranmu dengan host.",
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .auroraTactileClickable(pressedScale = 0.95f) { vm.dismissPendingDeepLinkRoom() }
+                            .clip(CircleShape)
+                            .background(AuroraColors.Elevated)
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Batal", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1.6f)
+                            .auroraTactileClickable(pressedScale = 0.95f) { vm.confirmJoinDeepLinkRoom() }
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Gabung Ruang $pendingInviteCode", color = Color.Black, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
+        }
+
+        if (room.isActive) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(AuroraColors.Surface)
+                    .border(0.75.dp, AuroraColors.Cyan.copy(alpha = 0.30f), RoundedCornerShape(18.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (room.mode == ListenMode.INTERNET) "INTERNET • ZERO-GAP" else "LAN WEBSOCKET",
+                        color = AuroraColors.Mint,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                    )
+                    Text(
+                        text = if (room.isHost) "HOST" else "PENDENGAR",
+                        color = AuroraColors.Cyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Text(
+                    text = room.roomCode,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 28.sp,
+                    letterSpacing = 1.4.sp,
+                )
+
+                if (room.shareUrl.isNotBlank()) {
+                    Text(
+                        text = room.shareUrl,
+                        color = AuroraColors.Cyan,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (room.hostAddress.isNotBlank()) {
+                    Text("Alamat LAN: ws://${room.hostAddress}", color = Color.White, fontSize = 13.sp)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Pendengar Aktif: ${room.peersCount}", color = AuroraColors.Mint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    if (!room.isHost && room.mode == ListenMode.INTERNET) {
+                        Text(
+                            text = "Drift ${room.lastDriftMs} ms • NTP ${room.clockOffsetMs} ms",
+                            color = AuroraColors.TextTertiary,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                }
+
+                if (room.mode == ListenMode.INTERNET && room.shareUrl.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .auroraTactileClickable(pressedScale = 0.95f) {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Aurora Listen Room", room.shareUrl))
+                                    copiedNotice = true
+                                    vm.showActionToast("Link ruang ${room.roomCode} disalin!")
+                                }
+                                .clip(CircleShape)
+                                .background(AuroraColors.Elevated)
+                                .border(0.7.dp, AuroraColors.HairlineBorder, CircleShape)
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(if (copiedNotice) "Tersalin" else "Salin Link", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .auroraTactileClickable(pressedScale = 0.95f) {
+                                    val shareText = "Ayo dengar musik bareng di Aurora! Kode: ${room.roomCode}\n${room.shareUrl}"
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Aurora Dengar Bersama (${room.roomCode})")
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(sendIntent, "Bagikan Ruang Aurora"))
+                                    }
+                                }
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Share, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Bagikan", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .auroraTactileClickable { vm.listenTogether.leaveRoom() }
+                    .auroraTactileClickable {
+                        copiedNotice = false
+                        vm.leaveListenRoom()
+                    }
                     .clip(CircleShape)
                     .background(AuroraColors.Rose)
                     .padding(vertical = 13.dp),
@@ -707,17 +923,17 @@ fun ListenTogetherScreen(state: AuroraUiState, vm: AuroraViewModel, onClose: () 
             ) {
                 Text("Keluar Ruang", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
             }
-        } else {
+        } else if (selectedMode == ListenMode.INTERNET) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .auroraTactileClickable { vm.listenTogether.hostRoom() }
+                    .auroraTactileClickable { vm.hostInternetListenRoom() }
                     .clip(CircleShape)
                     .background(Color.White)
                     .padding(vertical = 13.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Buat Ruang Host (AUR-XXXX)", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                Text("Buat Ruang (AUR-XXXX)", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
             }
 
             Column(
@@ -729,19 +945,78 @@ fun ListenTogetherScreen(state: AuroraUiState, vm: AuroraViewModel, onClose: () 
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Gabung ke Ruang Teman", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                DarkInputField(value = hostAddr, placeholder = "IP:Port Host (contoh: 192.168.1.5:8765)") { hostAddr = it }
-                DarkInputField(value = code, placeholder = "Kode Ruang (AUR-XXXX)") { code = it.uppercase() }
+                Text("Gabung Ruang Internet (4G/5G/Wi-Fi)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    "Mendukung sinkronisasi zero-gap Android ↔ iOS ↔ Windows cukup dengan kode atau tautan ruang.",
+                    color = AuroraColors.TextSecondary,
+                    fontSize = 12.sp,
+                )
+                DarkInputField(value = internetCode, placeholder = "Kode AUR-XXXX atau link aurora.naan.my.id/listen/...") {
+                    internetCode = it
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .auroraTactileClickable { vm.listenTogether.joinRoom(hostAddr, code) }
+                        .auroraTactileClickable(enabled = internetCode.isNotBlank()) {
+                            vm.dismissPendingDeepLinkRoom()
+                            vm.joinInternetListenRoom(internetCode)
+                        }
                         .clip(CircleShape)
-                        .background(AuroraColors.Cyan)
+                        .background(if (internetCode.isNotBlank()) AuroraColors.Cyan else AuroraColors.Elevated)
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Gabung Ruang", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(
+                        "Gabung Ruang",
+                        color = if (internetCode.isNotBlank()) Color.Black else AuroraColors.TextTertiary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+        } else {
+            // Mode 2: Unified LAN WebSocket (`ws://<ip>:41729`)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .auroraTactileClickable { vm.hostLanListenRoom() }
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .padding(vertical = 13.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Buat Host Wi-Fi LAN (Port 41729)", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(AuroraColors.Surface)
+                    .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Gabung Host LAN WebSocket (Windows / Android / iOS)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                DarkInputField(value = lanHostAddr, placeholder = "IP Host (contoh: 192.168.1.5:41729)") { lanHostAddr = it }
+                DarkInputField(value = lanCode, placeholder = "Kode Ruang (AUR-XXXX)") { lanCode = it.uppercase() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .auroraTactileClickable(enabled = lanHostAddr.isNotBlank() && lanCode.isNotBlank()) {
+                            vm.joinLanListenRoom(lanHostAddr, lanCode)
+                        }
+                        .clip(CircleShape)
+                        .background(if (lanHostAddr.isNotBlank() && lanCode.isNotBlank()) AuroraColors.Cyan else AuroraColors.Elevated)
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Gabung LAN WebSocket",
+                        color = if (lanHostAddr.isNotBlank() && lanCode.isNotBlank()) Color.Black else AuroraColors.TextTertiary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                    )
                 }
             }
         }
@@ -909,6 +1184,9 @@ fun GoogleLoginWebViewScreen(
                     webViewRef = this
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webViewClient = object : WebViewClient() {

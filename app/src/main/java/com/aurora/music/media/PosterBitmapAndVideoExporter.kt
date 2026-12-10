@@ -51,7 +51,6 @@ data class PosterRenderOptions(
     val progressRatio: Float = 0.44f,
     val showControls: Boolean = true,
     val showHeart: Boolean = true,
-    val showWatermark: Boolean = true,
     val depthCutout: Boolean = true,
 )
 
@@ -226,12 +225,12 @@ object PosterBitmapAndVideoExporter {
             radius, radius, paint,
         )
 
-        // Frosted album-tinted card surface
+        // Natural translucent frosted glass card surface
         paint.shader = LinearGradient(
             rect.left, rect.top, rect.right, rect.bottom,
             intArrayOf(
-                Color.argb(232, Color.red(primaryTint), Color.green(primaryTint), Color.blue(primaryTint)),
-                Color.argb(242, Color.red(secondaryTint), Color.green(secondaryTint), Color.blue(secondaryTint)),
+                Color.argb(176, Color.red(primaryTint), Color.green(primaryTint), Color.blue(primaryTint)),
+                Color.argb(196, Color.red(secondaryTint), Color.green(secondaryTint), Color.blue(secondaryTint)),
             ),
             null,
             Shader.TileMode.CLAMP,
@@ -443,7 +442,6 @@ object PosterBitmapAndVideoExporter {
             PosterTemplate.DEPTH_COLLAGE -> {
                 val scene = DepthPosterScene(
                     cards = DepthPosterScene.defaultCardsForTracks(listOf(track)),
-                    showWatermark = options.showWatermark,
                     depthCutoutEnabled = options.depthCutout,
                 )
                 DepthPosterRenderer.drawDepthCollageOnCanvas(
@@ -809,10 +807,8 @@ object PosterBitmapAndVideoExporter {
             }
         }
 
-        // Transparent-background Aurora App Icon Watermark at bottom-right-center (kanan tengah bawah)
-        if (options.showWatermark) {
-            drawAuroraTransparentIcon(canvas, w - 126f, h - 108f, 92f, 224)
-        }
+        // Permanent unremovable Aurora App Icon Watermark at bottom-right-center
+        drawAuroraTransparentIcon(canvas, w - 126f, h - 108f, 92f, 224)
         return out
     }
 
@@ -1211,8 +1207,8 @@ object PosterBitmapAndVideoExporter {
             val reusableFrameBmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val reusableFrameCanvas = Canvas(reusableFrameBmp)
             try {
-                // Smooth 3.0-second seamless cyclic Floating-Panels-Only 3D Live Photo loop at 24fps (72 frames)
-                val loopFrames = 72
+                // Smooth 4.0-second seamless cyclic Living Parallax 3D Live Photo loop at 24fps (96 frames)
+                val loopFrames = 96
                 for (frame in 0 until totalFrames) {
                     kotlin.coroutines.coroutineContext.ensureActive()
                     val phase = (frame % loopFrames).toFloat() / loopFrames.toFloat()

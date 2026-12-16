@@ -318,11 +318,11 @@ class AuroraUnitTests {
         assertFalse(physics.wantsLoupeRender)
 
         // Pressing the Mini-Player keeps tactile press spring without waking Loupe or water ripple
-        physics.setMiniPlayerPressed(true)
+        physics.updateMiniPlayerPressed(true)
         assertFalse(physics.wantsLoupeRender)
         repeat(15) { physics.step(1f / 120f, cfg) }
         assertTrue(physics.miniPressScale < 0.99f)
-        physics.setMiniPlayerPressed(false)
+        physics.updateMiniPlayerPressed(false)
         repeat(120) { if (physics.isAnimating) physics.step(1f / 120f, cfg) }
         assertFalse(physics.isAnimating)
         assertEquals(1.0f, physics.miniPressScale, 0.005f)

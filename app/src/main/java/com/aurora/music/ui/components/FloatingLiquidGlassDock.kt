@@ -251,13 +251,13 @@ fun FloatingLiquidGlassDockHost(
                         pressScale = physics.miniPressScale,
                         swipeOffsetX = animatedMiniSwipeX * 0.3f,
                         onBodyPressStart = {
-                            physics.setMiniPlayerPressed(true)
+                            physics.updateMiniPlayerPressed(true)
                         },
                         onBodyDrag = { dxPx ->
                             miniSwipeOffsetX = dxPx
                         },
                         onBodyRelease = { totalDxPx, totalDyPx ->
-                            physics.setMiniPlayerPressed(false)
+                            physics.updateMiniPlayerPressed(false)
                             val dxDp = with(density) { totalDxPx.toDp().value }
                             val dyDp = with(density) { totalDyPx.toDp().value }
                             when {
@@ -281,7 +281,7 @@ fun FloatingLiquidGlassDockHost(
                             miniSwipeOffsetX = 0f
                         },
                         onBodyCancel = {
-                            physics.setMiniPlayerPressed(false)
+                            physics.updateMiniPlayerPressed(false)
                             miniSwipeOffsetX = 0f
                         },
                         onToggleLike = {

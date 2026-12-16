@@ -164,7 +164,7 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         }
     }
 
-    fun setMiniPlayerPressed(pressed: Boolean) {
+    fun updateMiniPlayerPressed(pressed: Boolean) {
         isMiniPlayerPressed = pressed
         isInteracting = isPointerDown || isDragging || isMiniPlayerPressed
         isAnimating = true

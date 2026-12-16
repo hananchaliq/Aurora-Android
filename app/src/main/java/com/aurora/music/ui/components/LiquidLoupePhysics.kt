@@ -19,7 +19,7 @@ import kotlin.math.min
  * - Inflate / Deflate Morph Spring: stiff 310/210, damp 21/22
  * - Velocity-Driven Jelly Squash & Stretch: desired = min(0.26, speed / 1550 * jelly), stiff 300, damp 19
  * - Rubber-band overscroll (* 0.22) at ends, 0.28s flightBoost on tab switch, 0.14s pulse on same-tab tap
- * - Interactive touch ripple & mini-player tactile press spring (0.972)
+ * - Mini-player tactile press spring (0.972, zero water ripple)
  * - Auto-suspends frame loop at 0% CPU once all springs settle!
  */
 @Stable
@@ -67,15 +67,7 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
     var isInteracting: Boolean by mutableStateOf(false)
         private set
 
-    // Interactive finger-touch liquid ripple & tactile press feedback
-    var touchRippleX: Float by mutableFloatStateOf(0f)
-        private set
-    var touchRippleY: Float by mutableFloatStateOf(0f)
-        private set
-    var touchRippleProgress: Float by mutableFloatStateOf(0f)
-        private set
-    var touchRippleEnergy: Float by mutableFloatStateOf(0f)
-        private set
+    // Tactile press feedback (clean spring without water ripple)
     var isMiniPlayerPressed: Boolean by mutableStateOf(false)
         private set
     var miniPressScale: Float by mutableFloatStateOf(1.0f)
@@ -108,6 +100,9 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
 
     val clampedMorph: Float
         get() = morph.coerceIn(0f, 1f)
+
+    val wantsLoupeRender: Boolean
+        get() = clampedMorph > 0.002f || isPointerDown || flightBoost > 0f
 
     val restPillOpacity: Float
         get() = max(0f, 1f - clampedMorph * 1.6f)
@@ -169,32 +164,10 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         }
     }
 
-    fun triggerTouchRipple(xDp: Float, yDp: Float, energy: Float = 1.0f) {
-        touchRippleX = xDp
-        touchRippleY = yDp
-        touchRippleProgress = 0.01f
-        touchRippleEnergy = energy.coerceIn(0.2f, 1.0f)
-        isAnimating = true
-    }
-
-    fun updateTouchRipplePosition(xDp: Float, yDp: Float) {
-        touchRippleX = xDp
-        touchRippleY = yDp
-        touchRippleEnergy = max(touchRippleEnergy, 0.72f)
-        if (touchRippleProgress > 0.45f) {
-            touchRippleProgress = 0.16f
-        }
-        isAnimating = true
-    }
-
-    fun setMiniPlayerPressed(pressed: Boolean, xDp: Float? = null, yDp: Float? = null) {
+    fun setMiniPlayerPressed(pressed: Boolean) {
         isMiniPlayerPressed = pressed
         isInteracting = isPointerDown || isDragging || isMiniPlayerPressed
-        if (pressed && xDp != null && yDp != null) {
-            triggerTouchRipple(xDp, yDp, 0.92f)
-        } else {
-            isAnimating = true
-        }
+        isAnimating = true
     }
 
     fun triggerTabPop(index: Int) {
@@ -337,22 +310,8 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         squashVel = squashVelNext.toFloat()
         squash += squashVel * dt
 
-        // 4. Interactive Finger-Touch Liquid Ripple & Mini-Player Press Spring
+        // 4. Mini-Player Tactile Press Spring (clean press without water ripple)
         val isHoldingAny = isPointerDown || isMiniPlayerPressed
-        if (touchRippleEnergy > 0.001f || isHoldingAny) {
-            if (isHoldingAny) {
-                touchRippleProgress = min(0.65f, touchRippleProgress + dt * 1.35f)
-                touchRippleEnergy = max(0.38f, touchRippleEnergy - dt * 0.65f)
-            } else {
-                touchRippleProgress = min(1.0f, touchRippleProgress + dt * 1.95f)
-                touchRippleEnergy = max(0.0f, touchRippleEnergy - dt * 3.1f)
-                if (touchRippleEnergy <= 0.002f || touchRippleProgress >= 1.0f) {
-                    touchRippleEnergy = 0f
-                    touchRippleProgress = 0f
-                }
-            }
-        }
-
         val miniTarget = if (isMiniPlayerPressed) 0.972f else 1.0f
         val miniVelNext = (miniPressScaleVel + (miniTarget - miniPressScale) * 420.0 * dt) * exp(-26.0 * dt)
         miniPressScaleVel = miniVelNext.toFloat()
@@ -362,11 +321,10 @@ class LiquidLoupePhysics(initialTabIndex: Int = 0) {
         val posSettled = distToTarget < 0.05 && speed < 0.4
         val morphSettled = abs(morphTarget - morph) < 0.002f && abs(morphVel) < 0.01f
         val squashSettled = abs(squash) < 0.001f && abs(squashVel) < 0.01f
-        val rippleSettled = touchRippleEnergy <= 0.001f
         val miniSettled = abs(miniTarget - miniPressScale) < 0.0008f && abs(miniPressScaleVel) < 0.005f
 
         if (!isHoldingAny && flightBoost <= 0f && tabBounceRemaining <= 0f &&
-            posSettled && morphSettled && squashSettled && rippleSettled && miniSettled
+            posSettled && morphSettled && squashSettled && miniSettled
         ) {
             miniPressScale = miniTarget
             miniPressScaleVel = 0f

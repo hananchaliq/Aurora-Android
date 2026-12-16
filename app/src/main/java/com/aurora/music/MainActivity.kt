@@ -2,6 +2,7 @@ package com.aurora.music
 
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -33,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,23 +166,31 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
         lastVisibleOverlay = overlay
     }
 
-    // Real GPU Backdrop Layer captured ONLY during active dock touch/drag/animation (0% GPU/CPU when resting!)
+    // Real GPU Hardware RenderNode Backdrop Layer:
+    // - API 31+ (Android 12+): stays live whenever dock is visible so Mini-Player & Nav Bar glass
+    //   track every scroll frame natively at 60/90/120Hz with zero freeze/stutter!
+    // - API 26–30: only records during active Loupe touch/drag to stay ultra-lightweight.
     val backdropLayer = rememberGraphicsLayer()
     val dockPhysics = remember { LiquidLoupePhysics(initialTabIndex = selectedTab.index) }
     val showDock = overlay == ModalOverlay.NONE || overlay == ModalOverlay.LIQUID_GLASS
-    val isDockLiveGpuActive = showDock && (dockPhysics.isAnimating || dockPhysics.isInteracting || state.liquidGlass.alwaysShowLens)
+    val shouldRecordBackdrop = showDock && (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ||
+            dockPhysics.wantsLoupeRender ||
+            state.liquidGlass.alwaysShowLens
+    )
+    val recordBackdropState = rememberUpdatedState(shouldRecordBackdrop)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(AuroraColors.ObsidianBg),
     ) {
-        // Base Layer: records into backdropLayer ONLY while dock shader/loupe is actively animating!
+        // Base Layer: records into hardware GraphicsLayer RenderNode for live glass backdrop
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithContent {
-                    if (isDockLiveGpuActive) {
+                    if (recordBackdropState.value) {
                         backdropLayer.record {
                             this@drawWithContent.drawContent()
                         }
@@ -269,7 +279,7 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
             onOpenFullPlayer = { overlay = ModalOverlay.FULL_PLAYER },
         )
 
-        // Unified 1:1 WhatsApp iOS 26 Floating Liquid Glass Dock (0% GPU/CPU when resting!)
+        // Unified Floating Liquid Glass Dock (live GPU glass on API 31+, on-demand Loupe at 0% idle cost!)
         if (showDock) {
             val current = state.currentTrack
             val progress = if (current != null) {

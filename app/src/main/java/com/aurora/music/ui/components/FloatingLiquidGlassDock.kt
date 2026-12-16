@@ -88,8 +88,8 @@ import coil.compose.AsyncImage
 import com.aurora.music.model.LiquidGlassConfig
 import com.aurora.music.model.Track
 import com.aurora.music.ui.theme.AuroraColors
-import com.aurora.music.ui.theme.auroraDockPillBackdropEffect
 import com.aurora.music.ui.theme.auroraLiquidLoupeEffect
+import com.aurora.music.ui.theme.rememberDockPillRenderEffect
 import com.aurora.music.ui.theme.rememberDockPillShader
 import com.aurora.music.ui.theme.rememberLiquidLoupeShader
 import kotlin.math.abs
@@ -104,12 +104,11 @@ enum class AuroraTab(val index: Int, val defaultLabel: String, val icon: ImageVe
 }
 
 /**
- * Unified 1:1 WhatsApp iOS 26 Floating Liquid Glass Dock Host:
- * - At rest (!isAnimating && !isInteracting && !alwaysShowLens): 0% GPU/CPU shader & backdrop capture!
- *   Renders calm dark translucent glass capsule with subtle 12% white active pill highlight.
- * - On touch/drag: engages live GPU backdrop refraction + overflowing 114x80dp crystal-clear magnifying
- *   liquid glass droplet with strong Snell's Law curved-edge bending, vivid RGB prismatic dispersion,
- *   and horizontal velocity jelly stretch, snapping smoothly back on release!
+ * Unified Floating Liquid Glass Dock Host:
+ * - Layer 1 (Mini-Player & Nav Bar glass): live GPU-blurred refracted backdrop on API 31+ with
+ *   memoized RenderEffect (0 per-frame allocations during scroll) and clean frosted fallback on API 26–30.
+ * - Layer 3 (114x80dp Liquid Loupe): 0% GPU/CPU at rest and during scroll; engages only on tab touch/drag
+ *   or when `alwaysShowLens` is enabled, with Snell's Law bezel refraction and velocity jelly stretch.
  */
 @Composable
 fun FloatingLiquidGlassDockHost(
@@ -201,7 +200,7 @@ fun FloatingLiquidGlassDockHost(
         }
 
         val hasMini = showMiniPlayer && currentTrack != null
-        val isLiveGpuActive = physics.isAnimating || physics.isInteracting || config.alwaysShowLens
+        val isLoupeVisible = physics.clampedMorph > 0.002f
         val morph = physics.clampedMorph
         val loupeScaleX = physics.loupeScaleX(config.loupePop)
         val loupeScaleY = physics.loupeScaleY(config.loupePop)
@@ -209,18 +208,17 @@ fun FloatingLiquidGlassDockHost(
         val loupeCenterYDp = stripHeightDp - bottomMarginDp - LiquidLoupePhysics.BAR_HEIGHT_DP * 0.5f
 
         // Layers 1 + 2: Glass Pill Backdrops + Razor-Sharp Foreground Controls.
-        // At rest (0% GPU): zero offscreen copy! While Loupe is active: re-records cleanly at 120Hz!
+        // At rest / during scroll: zero extra offscreen copy! While Loupe is visible: records cleanly at 120Hz!
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { clip = false }
                 .drawWithContent {
                     val activeMorph = physics.clampedMorph
-                    if (isLiveGpuActive && activeMorph > 0.002f) {
+                    if (activeMorph > 0.002f) {
                         val _pos = physics.posDp
                         val _sq = physics.squash
-                        val _rip = physics.touchRippleProgress
-                        if (_pos.isFinite() && _sq.isFinite() && _rip.isFinite() && config.refraction.isFinite()) {
+                        if (_pos.isFinite() && _sq.isFinite() && config.refraction.isFinite()) {
                             dockOverlayLayer.record {
                                 this@drawWithContent.drawContent()
                             }
@@ -249,23 +247,13 @@ fun FloatingLiquidGlassDockHost(
                         config = config,
                         backdropLayer = backdropLayer,
                         pillShader = miniPillShader,
-                        useLiveShader = isLiveGpuActive,
                         dockWidth = dockWDp.dp,
                         pressScale = physics.miniPressScale,
                         swipeOffsetX = animatedMiniSwipeX * 0.3f,
-                        rippleProgress = physics.touchRippleProgress,
-                        rippleEnergy = physics.touchRippleEnergy,
-                        rippleRootX = stripLeftInRootPx + with(density) { physics.touchRippleX.dp.toPx() },
-                        rippleRootY = stripTopInRootPx + with(density) { physics.touchRippleY.dp.toPx() },
-                        onBodyPressStart = { xInRoot, yInRoot ->
-                            val rx = with(density) { (xInRoot - stripLeftInRootPx).toDp().value }
-                            val ry = with(density) { (yInRoot - stripTopInRootPx).toDp().value }
-                            physics.setMiniPlayerPressed(true, rx, ry)
+                        onBodyPressStart = {
+                            physics.setMiniPlayerPressed(true)
                         },
-                        onBodyDrag = { xInRoot, yInRoot, dxPx ->
-                            val rx = with(density) { (xInRoot - stripLeftInRootPx).toDp().value }
-                            val ry = with(density) { (yInRoot - stripTopInRootPx).toDp().value }
-                            physics.updateTouchRipplePosition(rx, ry)
+                        onBodyDrag = { dxPx ->
                             miniSwipeOffsetX = dxPx
                         },
                         onBodyRelease = { totalDxPx, totalDyPx ->
@@ -312,16 +300,12 @@ fun FloatingLiquidGlassDockHost(
                 }
 
                 FloatingLiquidGlassNavBar(
-                    selectedTab = selectedTab,
                     config = config,
                     physics = physics,
                     backdropLayer = backdropLayer,
                     pillShader = navPillShader,
-                    useLiveShader = isLiveGpuActive,
                     dockWidth = dockWDp.dp,
                     trackWidth = trackWDp.dp,
-                    stripLeftInRootPx = stripLeftInRootPx,
-                    stripTopInRootPx = stripTopInRootPx,
                     onTabHovered = { idx ->
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         physics.triggerTabPop(idx)
@@ -347,7 +331,7 @@ fun FloatingLiquidGlassDockHost(
         }
 
         // Layer 3: Overflowing 114×80dp Crystal-Clear Snell's Law Liquid Loupe (0% GPU when resting!)
-        if (isLiveGpuActive && morph > 0.002f) {
+        if (isLoupeVisible) {
             val padMarginDp = 26f
             val boxWDp = LiquidLoupePhysics.LOUPE_BASE_WIDTH_DP * loupeScaleX + padMarginDp * 2f
             val boxHDp = LiquidLoupePhysics.LOUPE_BASE_HEIGHT_DP * loupeScaleY + padMarginDp * 2f
@@ -483,16 +467,11 @@ private fun FloatingLiquidMiniPlayer(
     config: LiquidGlassConfig,
     backdropLayer: GraphicsLayer,
     pillShader: android.graphics.RuntimeShader?,
-    useLiveShader: Boolean,
     dockWidth: Dp,
     pressScale: Float,
     swipeOffsetX: Float,
-    rippleProgress: Float,
-    rippleEnergy: Float,
-    rippleRootX: Float,
-    rippleRootY: Float,
-    onBodyPressStart: (Float, Float) -> Unit,
-    onBodyDrag: (Float, Float, Float) -> Unit,
+    onBodyPressStart: () -> Unit,
+    onBodyDrag: (Float) -> Unit,
     onBodyRelease: (Float, Float) -> Unit,
     onBodyCancel: () -> Unit,
     onToggleLike: () -> Unit,
@@ -533,21 +512,16 @@ private fun FloatingLiquidMiniPlayer(
             )
             .clip(CircleShape),
     ) {
-        // LAYER 1: Calm translucent capsule at rest (0% GPU) / Live AGSL refracted glass during interaction!
+        // LAYER 1: Live GPU blurred + curved-edge refracted glass backdrop (memoized RenderEffect, zero scroll stutter!)
         LiquidGlassPillBackdrop(
             backdropLayer = backdropLayer,
             pillShader = pillShader,
-            useLiveShader = useLiveShader,
             config = config,
-            pillLeftInRoot = pillLeftInRoot,
-            pillTopInRoot = pillTopInRoot,
+            pillLeftProvider = { pillLeftInRoot },
+            pillTopProvider = { pillTopInRoot },
             pillWidthPx = pillWidthPx,
             pillHeightPx = pillHeightPx,
             density = density.density,
-            touchPtXPx = rippleRootX - pillLeftInRoot,
-            touchPtYPx = rippleRootY - pillTopInRoot,
-            rippleProgress = rippleProgress,
-            rippleEnergy = rippleEnergy,
         )
 
         // LAYER 2: Crisp Foreground Controls (Exact iOS Mini-Player: top hairline progress + artwork + controls)
@@ -588,7 +562,7 @@ private fun FloatingLiquidMiniPlayer(
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val startX = down.position.x
                                 val startY = down.position.y
-                                onBodyPressStart(pillLeftInRoot + startX, pillTopInRoot + startY)
+                                onBodyPressStart()
                                 var lastX = startX
                                 var lastY = startY
                                 var cancelled = false
@@ -605,7 +579,7 @@ private fun FloatingLiquidMiniPlayer(
                                     val dx = lastX - startX
                                     val dy = lastY - startY
                                     val dragDx = if (abs(dx) > 12f && abs(dx) > abs(dy)) dx else 0f
-                                    onBodyDrag(pillLeftInRoot + lastX, pillTopInRoot + lastY, dragDx)
+                                    onBodyDrag(dragDx)
                                     if (change.isConsumed) {
                                         cancelled = true
                                         break
@@ -763,16 +737,12 @@ private fun FloatingLiquidMiniPlayer(
 
 @Composable
 private fun FloatingLiquidGlassNavBar(
-    selectedTab: AuroraTab,
     config: LiquidGlassConfig,
     physics: LiquidLoupePhysics,
     backdropLayer: GraphicsLayer,
     pillShader: android.graphics.RuntimeShader?,
-    useLiveShader: Boolean,
     dockWidth: Dp,
     trackWidth: Dp,
-    stripLeftInRootPx: Float,
-    stripTopInRootPx: Float,
     onTabHovered: (Int) -> Unit,
     onTabCommitted: (Int) -> Unit,
 ) {
@@ -810,23 +780,16 @@ private fun FloatingLiquidGlassNavBar(
             )
             .clip(CircleShape),
     ) {
-        // LAYER 1: Live Blurred + Curved-Edge Refracted Glass Backdrop ONLY (zero distortion on icons!)
-        val rippleRootX = stripLeftInRootPx + with(density) { physics.touchRippleX.dp.toPx() }
-        val rippleRootY = stripTopInRootPx + with(density) { physics.touchRippleY.dp.toPx() }
+        // LAYER 1: Live GPU Blurred + Curved-Edge Refracted Glass Backdrop ONLY (zero distortion on icons!)
         LiquidGlassPillBackdrop(
             backdropLayer = backdropLayer,
             pillShader = pillShader,
-            useLiveShader = useLiveShader,
             config = config,
-            pillLeftInRoot = barLeftInRoot,
-            pillTopInRoot = barTopInRoot,
+            pillLeftProvider = { barLeftInRoot },
+            pillTopProvider = { barTopInRoot },
             pillWidthPx = barWidthPx,
             pillHeightPx = barHeightPx,
             density = density.density,
-            touchPtXPx = rippleRootX - barLeftInRoot,
-            touchPtYPx = rippleRootY - barTopInRoot,
-            rippleProgress = physics.touchRippleProgress,
-            rippleEnergy = physics.touchRippleEnergy,
         )
 
         // LAYER 2: Borderless Resting Pill + 4 Exact Custom Vector Tabs + Continuous 120Hz Gesture Track
@@ -835,30 +798,17 @@ private fun FloatingLiquidGlassNavBar(
                 .fillMaxSize()
                 .padding(horizontal = LiquidLoupePhysics.BAR_HORIZONTAL_INSET_DP.dp)
                 .pointerInput(trackWidth) {
-                    val insetPx = with(density) { LiquidLoupePhysics.BAR_HORIZONTAL_INSET_DP.dp.toPx() }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downLocalXDp = with(density) { down.position.x.toDp().value }
-                        val downStripXDp = with(density) { (barLeftInRoot + insetPx + down.position.x - stripLeftInRootPx).toDp().value }
-                        val downStripYDp = with(density) { (barTopInRoot + down.position.y - stripTopInRootPx).toDp().value }
-
-                        if (physics.touchRippleEnergy < 0.05f) {
-                            physics.triggerTouchRipple(downStripXDp, downStripYDp, 1.0f)
-                        } else {
-                            physics.updateTouchRipplePosition(downStripXDp, downStripYDp)
-                        }
                         physics.handleDragChanged(downLocalXDp) { idx -> latestOnHovered(idx) }
 
                         var lastLocalXDp = downLocalXDp
-                        var lastStripXDp = downStripXDp
-                        var lastStripYDp = downStripYDp
                         var cancelled = false
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull() ?: break
                             lastLocalXDp = with(density) { change.position.x.toDp().value }
-                            lastStripXDp = with(density) { (barLeftInRoot + insetPx + change.position.x - stripLeftInRootPx).toDp().value }
-                            lastStripYDp = with(density) { (barTopInRoot + change.position.y - stripTopInRootPx).toDp().value }
                             if (!change.pressed) {
                                 change.consume()
                                 break
@@ -868,13 +818,11 @@ private fun FloatingLiquidGlassNavBar(
                                 break
                             }
                             change.consume()
-                            physics.updateTouchRipplePosition(lastStripXDp, lastStripYDp)
                             physics.handleDragChanged(lastLocalXDp) { idx -> latestOnHovered(idx) }
                         }
                         if (cancelled) {
                             physics.cancelActiveTouch()
                         } else {
-                            physics.triggerTouchRipple(lastStripXDp, lastStripYDp, 0.85f)
                             physics.handleDragEnded(lastLocalXDp) { targetIdx -> latestOnCommitted(targetIdx) }
                         }
                     }
@@ -961,49 +909,42 @@ private fun FloatingLiquidGlassNavBar(
 
 /**
  * Draws the live scrolling `backdropLayer` aligned to the pill's screen coordinates and applies:
- * - API 33+: Chained GPU Gaussian Blur + AGSL `DOCK_PILL_GLASS_AGSL` (220% sat, 10dp curved bezel refraction,
- *            38% tint, 152deg 1px specular rim, interactive touch caustic ripple!)
- * - API 31–32: Native GPU Blur + Compose Canvas glass tint & 152deg Apple specular rim
+ * - API 33+: Memoized GPU Gaussian Blur + AGSL `DOCK_PILL_GLASS_AGSL` (220% sat, 10dp curved bezel
+ *            refraction, 38% tint, 152deg 1px specular rim — zero per-frame allocations & zero water ripple!)
+ * - API 31–32: Memoized Native GPU Blur + Compose Canvas glass tint & 152deg Apple specular rim
  * - API 26–30: Refined frosted obsidian glass surface + 152deg Apple specular rim
  */
 @Composable
 private fun LiquidGlassPillBackdrop(
     backdropLayer: GraphicsLayer,
     pillShader: android.graphics.RuntimeShader?,
-    useLiveShader: Boolean,
     config: LiquidGlassConfig,
-    pillLeftInRoot: Float,
-    pillTopInRoot: Float,
+    pillLeftProvider: () -> Float,
+    pillTopProvider: () -> Float,
     pillWidthPx: Float,
     pillHeightPx: Float,
     density: Float,
-    touchPtXPx: Float,
-    touchPtYPx: Float,
-    rippleProgress: Float,
-    rippleEnergy: Float,
 ) {
     val hasAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pillShader != null
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val cachedRenderEffect = rememberDockPillRenderEffect(
+            shader = pillShader,
+            config = config,
+            widthPx = pillWidthPx,
+            heightPx = pillHeightPx,
+            density = density,
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .auroraDockPillBackdropEffect(
-                    shader = pillShader,
-                    config = config,
-                    widthPx = pillWidthPx,
-                    heightPx = pillHeightPx,
-                    density = density,
-                    touchPtXPx = touchPtXPx,
-                    touchPtYPx = touchPtYPx,
-                    rippleProgress = rippleProgress,
-                    rippleEnergy = rippleEnergy,
-                    enabled = true,
-                )
+                .graphicsLayer {
+                    renderEffect = cachedRenderEffect
+                }
                 .drawBehind {
                     drawRect(if (config.overLight) Color(0xFFF2F5FC) else AuroraColors.ObsidianBg)
                     if (backdropLayer.size.width > 0 && backdropLayer.size.height > 0) {
-                        translate(left = -pillLeftInRoot, top = -pillTopInRoot) {
+                        translate(left = -pillLeftProvider(), top = -pillTopProvider()) {
                             drawLayer(backdropLayer)
                         }
                     }

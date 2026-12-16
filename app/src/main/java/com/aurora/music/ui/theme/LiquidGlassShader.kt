@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import com.aurora.music.model.LiquidGlassConfig
@@ -23,9 +24,6 @@ uniform float density;
 uniform float tintOpacity;
 uniform float saturation;
 uniform float overLight;
-uniform float2 touchPtPx;
-uniform float rippleProgress;
-uniform float rippleEnergy;
 
 float sdCapsule(float2 p, float halfW, float halfH) {
     float r = min(halfW, halfH);
@@ -130,21 +128,6 @@ half4 main(float2 fragCoord) {
             ? sampleRimCurve(diag, 0.96, 0.40, 0.18, 0.25, 0.92)
             : sampleRimCurve(diag, 0.56, 0.28, 0.22, 0.28, 0.52);
         glass = mix(glass, float3(1.0), rimA * rimMask);
-    }
-
-    // Interactive finger-touch caustic ripple (0 cost at rest!)
-    float rEnergy = clamp(rippleEnergy, 0.0, 1.0);
-    if (rEnergy > 0.002) {
-        float prog = clamp(rippleProgress, 0.0, 1.0);
-        float distPt = length(fragCoord - touchPtPx) / d;
-        float ringRadius = 12.0 + prog * 112.0;
-        float ringWidth = 22.0 + prog * 14.0;
-        float ringDist = abs(distPt - ringRadius);
-        float ringWave = exp(-(ringDist * ringDist) / max(ringWidth * ringWidth * 0.45, 1.0));
-        float contactGlow = exp(-(distPt * distPt) / 1450.0) * (1.0 - prog * 0.55);
-        float caustic = (ringWave * 0.34 + contactGlow * 0.24) * rEnergy * (1.0 - prog * 0.65);
-        float3 prismTint = mix(float3(1.0), float3(0.45, 0.88, 1.0), clamp(ringWave * 0.65, 0.0, 1.0));
-        glass = clamp(glass + prismTint * caustic, 0.0, 1.0);
     }
 
     glass = clamp(glass, 0.0, 1.0);
@@ -328,53 +311,53 @@ fun rememberLiquidLoupeShader(): RuntimeShader? = remember {
 }
 
 /**
- * Applies GPU Gaussian blur + Pass 2 curved-edge glass refraction AGSL shader STRICTLY to the
- * backdrop layer behind a floating glass pill (Mini-Player or Navbar).
+ * Memoizes the GPU Gaussian blur + Pass 2 curved-edge glass refraction AGSL `RenderEffect`
+ * so scrolling and playback progress updates incur ZERO per-frame RenderEffect allocations.
  */
-fun Modifier.auroraDockPillBackdropEffect(
+@Composable
+fun rememberDockPillRenderEffect(
     shader: RuntimeShader?,
     config: LiquidGlassConfig,
     widthPx: Float,
     heightPx: Float,
     density: Float,
-    touchPtXPx: Float,
-    touchPtYPx: Float,
-    rippleProgress: Float,
-    rippleEnergy: Float,
-    enabled: Boolean = true,
-): Modifier {
-    if (!enabled || widthPx <= 1f || heightPx <= 1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        return this
+): ComposeRenderEffect? = remember(
+    shader,
+    config.barBlur,
+    config.tintOpacity,
+    config.saturation,
+    config.overLight,
+    widthPx,
+    heightPx,
+    density,
+) {
+    if (widthPx <= 1f || heightPx <= 1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        return@remember null
     }
     val blurRadiusPx = (config.barBlur * density * 1.15f).coerceIn(0f, 96f)
-    return this.graphicsLayer {
-        runCatching {
-            val blurEffect = if (blurRadiusPx >= 0.5f) {
-                RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
-            } else {
-                null
-            }
-            val finalEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-                shader.setFloatUniform("resolution", widthPx, heightPx)
-                shader.setFloatUniform("density", density)
-                shader.setFloatUniform("tintOpacity", (config.tintOpacity / 100f).coerceIn(0.05f, 0.90f))
-                shader.setFloatUniform("saturation", (config.saturation / 100f).coerceIn(1.0f, 2.6f))
-                shader.setFloatUniform("overLight", if (config.overLight) 1f else 0f)
-                shader.setFloatUniform("touchPtPx", touchPtXPx, touchPtYPx)
-                shader.setFloatUniform("rippleProgress", rippleProgress.coerceIn(0f, 1f))
-                shader.setFloatUniform("rippleEnergy", rippleEnergy.coerceIn(0f, 1f))
-                val glassEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
-                if (blurEffect != null) {
-                    RenderEffect.createChainEffect(glassEffect, blurEffect)
-                } else {
-                    glassEffect
-                }
-            } else {
-                blurEffect
-            }
-            renderEffect = finalEffect?.asComposeRenderEffect()
+    runCatching {
+        val blurEffect = if (blurRadiusPx >= 0.5f) {
+            RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
+        } else {
+            null
         }
-    }
+        val finalEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+            shader.setFloatUniform("resolution", widthPx, heightPx)
+            shader.setFloatUniform("density", density)
+            shader.setFloatUniform("tintOpacity", (config.tintOpacity / 100f).coerceIn(0.05f, 0.90f))
+            shader.setFloatUniform("saturation", (config.saturation / 100f).coerceIn(1.0f, 2.6f))
+            shader.setFloatUniform("overLight", if (config.overLight) 1f else 0f)
+            val glassEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
+            if (blurEffect != null) {
+                RenderEffect.createChainEffect(glassEffect, blurEffect)
+            } else {
+                glassEffect
+            }
+        } else {
+            blurEffect
+        }
+        finalEffect?.asComposeRenderEffect()
+    }.getOrNull()
 }
 
 /**

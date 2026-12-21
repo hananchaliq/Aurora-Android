@@ -30,6 +30,7 @@ import com.aurora.music.model.PlaybackMoodPreset
 import com.aurora.music.model.PosterAspect
 import com.aurora.music.model.PosterTemplate
 import com.aurora.music.model.RepeatMode
+import com.aurora.music.model.ShuffleMode
 import com.aurora.music.model.Track
 import com.aurora.music.model.TrackPlayStat
 import com.aurora.music.model.formatDuration
@@ -41,6 +42,7 @@ import com.aurora.music.ui.screens.TimeGreetingPeriod
 import com.aurora.music.ui.screens.formatHomeGreetingHeadline
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -94,8 +96,8 @@ class AuroraUnitTests {
         assertEquals(7f, cfg.barBlur, 0.01f)
         assertEquals(38f, cfg.tintOpacity, 0.01f)
         assertEquals(220f, cfg.saturation, 0.01f)
-        assertEquals(1.06f, cfg.loupePop, 0.01f)
-        assertEquals(0.70f, cfg.jelly, 0.01f)
+        assertEquals(1.08f, cfg.loupePop, 0.01f)
+        assertEquals(0.82f, cfg.jelly, 0.01f)
         assertFalse(cfg.alwaysShowLens)
         assertFalse(cfg.overLight)
     }
@@ -285,7 +287,7 @@ class AuroraUnitTests {
         assertEquals(368f, LiquidLoupePhysics.dockWidthDp(412f), 0.01f)
         assertEquals(332f, LiquidLoupePhysics.dockWidthDp(360f), 0.01f)
         assertEquals(16f, LiquidLoupePhysics.bottomMarginDp(16f), 0.01f)
-        assertEquals(42f, LiquidLoupePhysics.bottomMarginDp(48f), 0.01f)
+        assertEquals(38f, LiquidLoupePhysics.bottomMarginDp(48f), 0.01f)
         assertEquals(114f, LiquidLoupePhysics.LOUPE_BASE_WIDTH_DP, 0.01f)
         assertEquals(80f, LiquidLoupePhysics.LOUPE_BASE_HEIGHT_DP, 0.01f)
 
@@ -748,5 +750,263 @@ class AuroraUnitTests {
         val (keptAll, evictedNone) = OfflineAndStatsStore.selectOfflineTracksWithinLimit(listOf(r3, r2, r1), maxBytes = 0L)
         assertEquals(3, keptAll.size)
         assertTrue(evictedNone.isEmpty())
+    }
+
+    @Test
+    fun v160ThemeAwareSmartShuffleRejectsOffThemeHistoryAndSpacesArtists() {
+        val calmSeed = Track("seed_galau", "Sialan (Acoustic Galau)", "Juicy Luicy", durationSeconds = 215.0, playCountEstimate = 25_000_000)
+        val onThemeRadio = Track("rad_galau", "Bertahan Terluka (Ballad)", "Fabio Asher", durationSeconds = 220.0, playCountEstimate = 40_000_000)
+        val onThemeHist = Track("hist_galau", "Tertawan Hati (Sedih)", "Awdella", durationSeconds = 230.0, playCountEstimate = 35_000_000)
+        val offThemePhonk = Track("hist_phonk", "MONTAGEM AUTOMOTIVO BRUXARIA FUNK", "MC Phonk DJ", durationSeconds = 130.0, playCountEstimate = 95_000_000)
+        val offThemeKoplo = Track("hist_koplo", "Rungkad (Dangdut Koplo Live)", "Happy Asmara", durationSeconds = 240.0, playCountEstimate = 80_000_000)
+
+        // Opposite energy & cluster clash must yield low themeCompatibility (< 0.45)
+        val seedProf = SmartQueueCurator.analyzeTheme(calmSeed)
+        val phonkProf = SmartQueueCurator.analyzeTheme(offThemePhonk)
+        val galauProf = SmartQueueCurator.analyzeTheme(onThemeRadio)
+        assertEquals(SmartQueueCurator.EnergyTier.CALM, seedProf.energy)
+        assertEquals(SmartQueueCurator.EnergyTier.HIGH, phonkProf.energy)
+        assertTrue(SmartQueueCurator.themeCompatibility(seedProf, galauProf) > 0.65)
+        assertTrue(SmartQueueCurator.themeCompatibility(seedProf, phonkProf) < 0.30)
+
+        // Off-theme history tracks MUST NOT hijack calm seed!
+        val curated = SmartQueueCurator.curateNextTracks(
+            SmartQueueCurator.CurateContext(
+                seed = calmSeed,
+                radioCandidates = listOf(onThemeRadio),
+                ytMusicHistory = listOf(offThemePhonk, offThemeKoplo, onThemeHist),
+                likedTrackIDs = setOf("hist_phonk", "hist_koplo"),
+                localRecent = listOf(offThemePhonk),
+                recentlyPlayedSessionIDs = emptySet(),
+                allowJitter = false,
+                playCountsById = mapOf("hist_phonk" to 40),
+            ),
+            limit = 10,
+        )
+        assertTrue(curated.any { it.id == "rad_galau" })
+        assertTrue(curated.any { it.id == "hist_galau" })
+        assertFalse("Off-theme Phonk must NEVER hijack a calm Galau ballad!", curated.any { it.id == "hist_phonk" })
+        assertFalse("Off-theme Dangdut Koplo must NEVER hijack a calm Galau ballad!", curated.any { it.id == "hist_koplo" })
+
+        // Mixed calm+high title (e.g. Phonk/Koplo remix of sad song) must stay HIGH energy and NOT hijack calm ballads!
+        val mixedPhonk = Track("mix_p", "DJ Jedag Jedug Rindu Kamu (Phonk)", "DJ Remix", playCountEstimate = 50_000_000)
+        val mixedKoplo = Track("mix_k", "Sakit Hati (Dangdut Koplo)", "OM Adella", playCountEstimate = 50_000_000)
+        assertEquals(SmartQueueCurator.EnergyTier.HIGH, SmartQueueCurator.analyzeTheme(mixedPhonk).energy)
+        assertEquals(SmartQueueCurator.EnergyTier.HIGH, SmartQueueCurator.analyzeTheme(mixedKoplo).energy)
+
+        // Sparse neutral-metadata non-radio history tracks must NOT bypass the >= 0.45 theme gate
+        val neutralSeed = Track("n_seed", "Golden Horizon", "Unknown Alpha")
+        val neutralOther = Track("n_other", "Silver Pavement", "Unknown Beta")
+        assertTrue(
+            SmartQueueCurator.themeCompatibility(
+                SmartQueueCurator.analyzeTheme(neutralSeed),
+                SmartQueueCurator.analyzeTheme(neutralOther),
+            ) < 0.40,
+        )
+
+        // Artist-spacing interleave in smartShuffleQueue & Fisher-Yates standard shuffle
+        val clumped = listOf(
+            Track("s0", "Calm Intro", "Artist A"),
+            Track("s1", "Track 1", "Artist B"),
+            Track("s2", "Track 2", "Artist B"),
+            Track("s3", "Track 3", "Artist C"),
+            Track("s4", "Track 4", "Artist D"),
+        )
+        val smartOrdered = SmartQueueCurator.smartShuffleQueue(
+            tracks = clumped,
+            currentTrack = clumped[0],
+            ytMusicHistory = listOf(clumped[1], clumped[2]),
+            likedTrackIDs = setOf("s1", "s2"),
+            recentlyPlayedSessionIDs = emptySet(),
+            allowJitter = false,
+        )
+        assertEquals("s0", smartOrdered.first().id)
+        for (i in 0 until smartOrdered.lastIndex) {
+            assertFalse(
+                "Adjacent duplicate artist should be spaced apart",
+                smartOrdered[i].artist == smartOrdered[i + 1].artist,
+            )
+        }
+
+        val fyOrdered = SmartQueueCurator.fisherYatesShuffleWithArtistSpacing(clumped, clumped[0], kotlin.random.Random(42))
+        assertEquals(clumped.size, fyOrdered.size)
+        assertEquals("s0", fyOrdered.first().id)
+        assertEquals(clumped.map { it.id }.toSet(), fyOrdered.map { it.id }.toSet())
+    }
+
+    @Test
+    fun v160StreamExtractorItag18ProgressiveFallbackExpiryAndAudioOnlyHls() {
+        val json = Json { ignoreUnknownKeys = true; isLenient = true }
+        val futureEpoch = (System.currentTimeMillis() / 1000L) + 7200L
+        val rawPlayerJson = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "videoDetails": { "lengthSeconds": "214" },
+              "streamingData": {
+                "formats": [
+                  {
+                    "itag": 18,
+                    "url": "https://rr1---sn.googlevideo.com/videoplayback?itag=18&expire=$futureEpoch",
+                    "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                    "bitrate": 520000
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsedObj = json.parseToJsonElement(rawPlayerJson).jsonObject
+        val best = YTMusicClient.pickBestAudioFormat(parsedObj, AudioQuality.HIGH, "TestUA")
+        assertNotNull("Progressive itag 18 MP4 fallback must NOT be dropped!", best)
+        assertTrue(best!!.isProgressiveFallback)
+        assertEquals(214.0, best.durationSeconds ?: 0.0, 0.01)
+        assertEquals(futureEpoch * 1000L, best.expiresAtMs)
+        assertTrue(YTMusicClient.isStreamFresh(best))
+        assertFalse(best.badge.contains("AD-FREE"))
+
+        val unplayableObj = json.parseToJsonElement(
+            """{"playabilityStatus":{"status":"UNPLAYABLE","reason":"Video dibatasi usia"}}""",
+        ).jsonObject
+        assertEquals("Video dibatasi usia", YTMusicClient.extractPlayabilityError(unplayableObj))
+
+        val manifest = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="233",NAME="Original",DEFAULT=YES,URI="https://manifest.example/itag/233/index.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="234",NAME="Original",DEFAULT=YES,URI="https://manifest.example/itag/234/index.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="234",NAME="Dubbed",DEFAULT=NO,URI="https://manifest.example/itag/234/dub.m3u8"
+        """.trimIndent()
+        assertEquals(
+            "https://manifest.example/itag/234/index.m3u8",
+            YTMusicClient.extractAudioOnlyHlsUrl(manifest, AudioQuality.HIGH),
+        )
+        assertEquals(
+            "https://manifest.example/itag/233/index.m3u8",
+            YTMusicClient.extractAudioOnlyHlsUrl(manifest, AudioQuality.DATA_SAVER),
+        )
+        // HLS path-style `/expire/<epoch>/` URL expiry parsing
+        assertEquals(
+            futureEpoch * 1000L,
+            YTMusicClient.parseUrlExpiryMs("https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/$futureEpoch/itag/234/index.m3u8"),
+        )
+    }
+
+    @Test
+    fun v160UpgradedLrcOffsetElrcNonScalingAndVocalKaraokeProgress() {
+        val rawElrc = """
+            [offset:+500]
+            [00:05.00]<00:05.00>Hello <00:05.50>world
+            [00:07:25]Colon fraction line
+            [00:09.00]
+            [00:11.00]Short blank before this must be dropped
+            [00:14.00]
+            [00:21.50]Long instrumental breather preserved
+            [00:26.00]
+        """.trimIndent()
+        val parsed = LrcParser.parseLRC(rawElrc)
+        // Expected: Hello world (4.5s), Colon fraction (6.75s), Short blank dropped -> 10.5s, Breather "•••" (13.5s), Long breather target (21.0s); trailing blank dropped!
+        assertEquals(5, parsed.size)
+        assertEquals(4.5, parsed[0].timeSeconds ?: 0.0, 0.02)
+        assertEquals("Hello world", parsed[0].text)
+        assertFalse("Raw ELRC <mm:ss.xx> tags must NEVER leak into line text!", parsed[0].text.contains("<"))
+        assertEquals(2, parsed[0].words.size)
+        assertEquals(6.75, parsed[1].timeSeconds ?: 0.0, 0.02)
+        assertEquals("•••", parsed[3].text)
+        assertEquals("Long instrumental breather preserved", parsed[4].text)
+
+        // Syllable-level ELRC preserves spacing (no bogus spaces) + multi-timestamp ELRC shifts word cues
+        val syllableElrc = LrcParser.parseLRC("[00:10.00][00:40.00]<00:10.00>Hel<00:10.25>lo <00:10.60>world")
+        assertEquals(2, syllableElrc.size)
+        assertEquals("Hello world", syllableElrc[0].text)
+        assertEquals("Hello world", syllableElrc[1].text)
+        assertEquals(10.0, syllableElrc[0].words[0].timeSeconds, 0.01)
+        assertEquals(40.6, syllableElrc[1].words[2].timeSeconds, 0.02)
+
+        // Normal (non-speed-modified) track MUST NOT scale studio timestamps even if MV has long intro/outro!
+        val normalLrc = "[00:10.00]Line 1\n[00:20.00]Line 2\n[00:30.00]Line 3\n[00:40.00]Line 4"
+        val unscaled = LrcParser.buildTrackLyrics(
+            syncedLrc = normalLrc,
+            plainLyrics = null,
+            source = "LRCLIB Synced",
+            targetDuration = 260.0,
+            lrcDuration = 180.0,
+            allowSpeedScale = false,
+        )
+        assertNotNull(unscaled)
+        assertEquals(20.0, unscaled!!.lines[1].timeSeconds ?: 0.0, 0.01)
+
+        // Vocal-paced karaoke progress caps long instrumental tail so line finishes naturally with singer
+        val fastFinish = LrcParser.computeVocalKaraokeProgress(
+            text = "Hello world",
+            currentSeconds = 12.2,
+            lineStartSeconds = 10.0,
+            lineEndSeconds = 30.0, // 20s instrumental gap after short line!
+            playbackRate = 1.0f,
+        )
+        assertTrue("Short line before 20s instrumental break should reach 100% within ~2.2s", fastFinish >= 0.98f)
+
+        // Artist - Title split + preserving `&` band names + stripping VEVO/Topic
+        assertEquals("Simon & Garfunkel", LyricsAndSpotifyService.cleanArtistName("Simon & Garfunkel - Topic"))
+        assertEquals("The Weeknd", LyricsAndSpotifyService.cleanArtistName("The Weeknd VEVO"))
+        val (splitArtist, splitTitle) = LyricsAndSpotifyService.splitArtistAndTitle(
+            rawTitle = "Bernadya - Satu Bulan (Official Music Video)",
+            rawArtist = "Official Music Channel",
+        )
+        assertEquals("Bernadya", splitArtist)
+        assertEquals("Satu Bulan (Official Music Video)", splitTitle)
+    }
+
+    @Test
+    fun v160PersistedStateDefaultsTimeWindowSmartCollectionsAndDockOverscroll() {
+        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+        val legacyPayload = """{"streakDays": 4, "totalSecondsListened": 300.0}"""
+        val decodedLegacy = json.decodeFromString<PersistedAuroraState>(legacyPayload)
+        assertTrue(decodedLegacy.mixAudioInBackground)
+        assertEquals(ShuffleMode.OFF, decodedLegacy.shuffleMode)
+        assertEquals(RepeatMode.OFF, decodedLegacy.repeatMode)
+        assertTrue(decodedLegacy.pinnedPlaylistIds.isEmpty())
+
+        val v160State = PersistedAuroraState(
+            mixAudioInBackground = false,
+            shuffleMode = ShuffleMode.SMART,
+            repeatMode = RepeatMode.ALL,
+            pinnedPlaylistIds = listOf("pl_1", "pl_2"),
+        )
+        val roundTripped = json.decodeFromString<PersistedAuroraState>(json.encodeToString(v160State))
+        assertEquals(v160State, roundTripped)
+
+        // Real time-windowed Smart Collections (7-day Weekly vs 30-day Monthly)
+        val nowMs = 1_770_000_000_000L
+        val tWeek = Track("w1", "Weekly Hit", "Artist W")
+        val tMonthOnly = Track("m1", "Old Month Hit", "Artist M")
+        val tAncient = Track("a1", "Last Year Hit", "Artist A")
+        val hist = listOf(
+            PlayHistoryEntry("h1", tWeek, playedAt = nowMs - 2 * 86_400_000L, listenedSeconds = 180),
+            PlayHistoryEntry("h2", tMonthOnly, playedAt = nowMs - 18 * 86_400_000L, listenedSeconds = 200),
+            PlayHistoryEntry("h3", tMonthOnly, playedAt = nowMs - 19 * 86_400_000L, listenedSeconds = 200),
+            PlayHistoryEntry("h4", tAncient, playedAt = nowMs - 65 * 86_400_000L, listenedSeconds = 210),
+        )
+        val weekly = OfflineAndStatsStore.buildTimeWindowTopTracks(hist, emptyMap(), windowDays = 7, nowMs = nowMs)
+        val monthly = OfflineAndStatsStore.buildTimeWindowTopTracks(hist, emptyMap(), windowDays = 30, nowMs = nowMs)
+        assertEquals(listOf("w1"), weekly.map { it.id })
+        assertEquals(listOf("m1", "w1"), monthly.map { it.id })
+
+        // LiquidLoupePhysics rubber-band edge overscroll, compact Loupe adaptation & zero water ripple
+        val physics = LiquidLoupePhysics(initialTabIndex = 0)
+        val cfg = LiquidGlassConfig()
+        physics.updateTrackWidthDp(324f, alwaysShowLens = false) // Compact 360dp phone
+        assertTrue(physics.loupeBaseWidthDp < LiquidLoupePhysics.LOUPE_BASE_WIDTH_DP)
+        assertTrue(physics.loupeBaseWidthDp >= 92f)
+
+        physics.handleDragChanged(20f) {}
+        physics.handleDragChanged(-40f) {} // Drag past left edge
+        repeat(20) { physics.step(1f / 120f, cfg) }
+        assertTrue("Dragging past left edge should elicit smooth negative dock overscroll", physics.barOverscrollXDp < -1.5f)
+        assertTrue(physics.barElasticScaleX > 1.002f)
+
+        physics.handleDragEnded(-40f) {}
+        repeat(240) { if (physics.isAnimating) physics.step(1f / 120f, cfg) }
+        assertFalse(physics.isAnimating)
+        assertEquals(0f, physics.barOverscrollXDp, 0.05f)
+        assertEquals(1.0f, physics.barElasticScaleX, 0.002f)
+        assertEquals(1.0f, physics.barTapScale, 0.002f)
     }
 }

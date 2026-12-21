@@ -27,6 +27,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import com.aurora.music.BuildConfig
 import com.aurora.music.MainActivity
 import com.aurora.music.model.Track
 import com.aurora.music.model.formatDuration
@@ -139,7 +140,7 @@ object AuroraDynamicIslandBridge {
         runCatching {
             val req = Request.Builder()
                 .url(cleanUrl)
-                .header("User-Agent", "AuroraMusic/1.5.0")
+                .header("User-Agent", "AuroraMusic/${BuildConfig.VERSION_NAME}")
                 .build()
             val bytes = artworkHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null

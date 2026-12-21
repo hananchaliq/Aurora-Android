@@ -1,5 +1,6 @@
 package com.aurora.music.data
 
+import com.aurora.music.BuildConfig
 import com.aurora.music.model.ListenMode
 import com.aurora.music.model.ListenRoomState
 import com.aurora.music.model.Track
@@ -736,7 +737,7 @@ class ListenTogetherManager(
         val req = Request.Builder()
             .url(RELAY_API_URL)
             .post(payloadStr.toRequestBody(jsonMediaType))
-            .header("User-Agent", "AuroraMusic/1.5.0 (Android)")
+            .header("User-Agent", "AuroraMusic/${BuildConfig.VERSION_NAME} (Android)")
             .header("Accept", "application/json")
             .build()
         val reqStart = System.currentTimeMillis()
@@ -763,7 +764,7 @@ class ListenTogetherManager(
         val encGuest = URLEncoder.encode(guestId, "UTF-8")
         val req = Request.Builder()
             .url("$RELAY_API_URL?room=$encRoom&guestId=$encGuest")
-            .header("User-Agent", "AuroraMusic/1.5.0 (Android)")
+            .header("User-Agent", "AuroraMusic/${BuildConfig.VERSION_NAME} (Android)")
             .header("Accept", "application/json")
             .build()
         val reqStart = System.currentTimeMillis()

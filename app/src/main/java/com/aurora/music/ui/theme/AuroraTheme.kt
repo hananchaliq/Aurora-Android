@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -90,14 +89,68 @@ object AuroraColors {
     val BottomInsetTabOnly = 102.dp
 }
 
-private val AuroraTypography = Typography(
-    displaySmall = TextStyle(
+/**
+ * Tabular numeral TextStyle (`tnum`) preventing jitter on player clocks, durations, counts, and track indices.
+ */
+val TabularTextStyle = TextStyle(fontFeatureSettings = "tnum")
+
+/**
+ * Instagram/Threads-grade typography scale aligned 1:1 with Aurora iOS v1.6.0 (ZERO sub-11sp text!).
+ */
+object AuroraType {
+    val screenTitle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 35.sp,
-        letterSpacing = (-0.6).sp,
-    ),
+        fontSize = 28.sp,
+        lineHeight = 33.sp,
+        letterSpacing = (-0.55).sp,
+    )
+    val sectionTitle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        lineHeight = 25.sp,
+        letterSpacing = (-0.35).sp,
+    )
+    val cardTitle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.5.sp,
+        lineHeight = 20.sp,
+        letterSpacing = (-0.15).sp,
+    )
+    val body = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+        letterSpacing = (-0.08).sp,
+    )
+    val subhead = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp,
+        letterSpacing = (-0.05).sp,
+    )
+    val caption = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 17.sp,
+    )
+    val micro = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.05.sp,
+    )
+}
+
+private val AuroraTypography = Typography(
+    displaySmall = AuroraType.screenTitle,
+    headlineLarge = AuroraType.screenTitle,
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
@@ -105,34 +158,32 @@ private val AuroraTypography = Typography(
         lineHeight = 29.sp,
         letterSpacing = (-0.45).sp,
     ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 25.sp,
-        letterSpacing = (-0.3).sp,
-    ),
-    titleMedium = TextStyle(
+    titleLarge = AuroraType.sectionTitle,
+    titleMedium = AuroraType.cardTitle,
+    titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
-        letterSpacing = (-0.15).sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 19.sp,
-        letterSpacing = (-0.05).sp,
+        letterSpacing = (-0.1).sp,
+    ),
+    bodyLarge = AuroraType.body,
+    bodyMedium = AuroraType.subhead,
+    bodySmall = AuroraType.caption,
+    labelLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
+        fontSize = 12.5.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.04.sp,
     ),
+    labelSmall = AuroraType.micro,
 )
 
 private val AuroraDarkColors = darkColorScheme(

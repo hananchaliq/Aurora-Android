@@ -1,6 +1,9 @@
 package com.aurora.music
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
@@ -8,7 +11,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -54,7 +59,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aurora.music.model.Track
 import com.aurora.music.player.AuroraDynamicIslandBridge
-import com.aurora.music.player.AuroraPlaybackService
+import com.aurora.music.player.AuroraPlayerHolder
 import com.aurora.music.player.AuroraViewModel
 import com.aurora.music.ui.components.AddToPlaylistBottomSheet
 import com.aurora.music.ui.components.AuroraTab
@@ -81,19 +86,38 @@ import com.aurora.music.ui.theme.AuroraTheme
 class MainActivity : ComponentActivity() {
     private val viewModel: AuroraViewModel by viewModels()
 
+    private val requestNotificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* Result handled gracefully by OS */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
-        runCatching { startService(Intent(this, AuroraPlaybackService::class.java)) }
+        AuroraPlayerHolder.ensureServiceStarted(this)
+        requestNotificationsOnceOnAndroid13Plus()
         handleDeepLinkIntent(intent)
 
         setContent {
             AuroraTheme {
                 AuroraAndroidApp(viewModel)
             }
+        }
+    }
+
+    private fun requestNotificationsOnceOnAndroid13Plus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        val prefs = getSharedPreferences("aurora_perm_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("asked_post_notifications", false)) return
+        prefs.edit().putBoolean("asked_post_notifications", true).apply()
+        runCatching {
+            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -265,7 +289,7 @@ private fun AuroraAndroidApp(vm: AuroraViewModel) {
             }
         }
 
-        // Automatic In-App iPhone 15 Pro Dynamic Island fallback when SYSTEM_ALERT_WINDOW is not granted yet
+        // Automatic In-App Dynamic Island fallback when SYSTEM_ALERT_WINDOW is not granted yet
         InAppDynamicIslandOverlay(
             visible = state.dynamicIslandEnabled && !hasOverlayPermission && overlay == ModalOverlay.NONE,
             track = state.currentTrack,

@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -15,7 +16,7 @@ import com.aurora.music.model.LiquidGlassConfig
 /**
  * Pass 2 AGSL Shader — Exact 1:1 port of iOS `LiquidGlassCompositor.metal` (`evaluateGlassPill`):
  * Applied STRICTLY to the blurred live backdrop layer behind the MiniPlayer & NavBar capsules
- * (NEVER to foreground icons or labels!).
+ * (NEVER to foreground icons or labels!). Supports subtle artwork-derived ambient glass tint for MiniPlayer.
  */
 private const val DOCK_PILL_GLASS_AGSL = """
 uniform shader content;
@@ -24,6 +25,8 @@ uniform float density;
 uniform float tintOpacity;
 uniform float saturation;
 uniform float overLight;
+uniform float3 ambientTint;
+uniform float ambientStrength;
 
 float sdCapsule(float2 p, float halfW, float halfH) {
     float r = min(halfW, halfH);
@@ -99,11 +102,16 @@ half4 main(float2 fragCoord) {
         vivid.b = mix(vivid.b, clamp(edgeB * 1.18, 0.0, 1.0), mixAmt);
     }
 
-    // Exact Apple iOS 26 tint blend: rgba(22, 22, 28, 38%) dark or rgba(246, 248, 252, 38%) light
+    // Crystal-clear Liquid Glass tint blend
     float3 tintColor = (overLight > 0.5)
         ? float3(246.0 / 255.0, 248.0 / 255.0, 252.0 / 255.0)
         : float3(22.0 / 255.0, 22.0 / 255.0, 28.0 / 255.0);
     float3 glass = mix(vivid, tintColor, clamp(tintOpacity, 0.0, 1.0));
+
+    // Optional subtle music-player artwork ambient tint
+    if (ambientStrength > 0.001) {
+        glass = mix(glass, ambientTint, clamp(ambientStrength, 0.0, 0.18));
+    }
 
     float nx = clamp((p.x + halfW) / max(2.0 * halfW, 1.0), 0.0, 1.0);
     float ny = clamp((p.y + halfH) / max(2.0 * halfH, 1.0), 0.0, 1.0);
@@ -116,11 +124,11 @@ half4 main(float2 fragCoord) {
         float topHL = clamp((0.35 - ny) / 0.35, 0.0, 1.0) * 0.08;
         float lowSh = clamp((ny - 0.35) / 0.43, 0.0, 1.0) * clamp((1.0 - ny) / 0.22, 0.0, 1.0) * 0.08;
         float botB = clamp((ny - 0.78) / 0.22, 0.0, 1.0) * 0.04;
-        float insetDark = exp(-distInPt / 6.0) * 0.18;
+        float insetDark = exp(-distInPt / 6.0) * 0.16;
         glass = (glass + (topHL + botB)) * (1.0 - lowSh) * (1.0 - insetDark);
     }
 
-    // Crisp 1pt 152deg diagonal Apple specular rim
+    // Crisp 1pt 152deg diagonal specular rim
     float rimMask = clamp((1.4 - distInPt) / 0.8, 0.0, 1.0) * mask;
     if (rimMask > 0.001) {
         float diag = clamp(nx * 0.47 + ny * 0.88, 0.0, 1.0);
@@ -137,9 +145,8 @@ half4 main(float2 fragCoord) {
 
 /**
  * Pass 3 AGSL Shader — Exact 1:1 port of iOS `LiquidGlassCompositor.metal` (`liquidLoupePresentFragment`):
- * Renders the overflowing 114x80dp crystal-clear Snell's Law Liquid Loupe with ZERO distortion in the center dome,
- * curved bezel RGB chromatic dispersion, saturate(150%) brightness(1.06) contrast(1.05), top white glint,
- * bottom cyan bounce, 145deg specular rim, and grounded ambient drop shadow!
+ * Dynamically adapts `loupeHalfW` to `tabWidthDp` on compact 360dp phones while rendering
+ * crystal-clear Snell's Law curved bezel refraction with ZERO center-dome distortion.
  */
 private const val LIQUID_LOUPE_AGSL = """
 uniform shader content;
@@ -149,6 +156,7 @@ uniform float2 validMax;
 uniform float density;
 uniform float scaleX;
 uniform float scaleY;
+uniform float loupeHalfW;
 uniform float refraction;
 uniform float chromatic;
 uniform float bezelPercent;
@@ -196,18 +204,18 @@ half4 main(float2 fragCoord) {
     float sy = max(scaleY, 0.05);
     float2 relPt = (fragCoord - resolution * 0.5) / d;
 
-    // Canonical 114x80dp capsule space (exact iOS liquid-nav geometry)
+    // Adaptive capsule space (exact 114x80dp on standard screens, scales smoothly on 360dp compact screens)
     float2 p = float2(relPt.x / sx, relPt.y / sy);
-    float halfW = 57.0;
+    float halfW = clamp(loupeHalfW, 44.0, 60.0);
     float halfH = 40.0;
     float radius = 40.0;
-    float innerHalfW = 17.0;
+    float innerHalfW = max(0.0, halfW - radius);
 
     float qx = max(abs(p.x) - innerHalfW, 0.0);
     float distSpine = length(float2(qx, p.y));
     float signedDist = distSpine - radius;
 
-    // Grounded drop shadow outside the overflowing capsule (zero rectangular cutoff)
+    // Grounded exterior drop shadow outside the overflowing capsule (zero interior muddiness)
     float pyFar = (relPt.y - 11.0) / sy;
     float sdFar = length(float2(qx, pyFar)) - radius;
     float pyNear = (relPt.y - 2.0) / sy;
@@ -250,7 +258,7 @@ half4 main(float2 fragCoord) {
     float bCh = sampleDispersed(fragCoord, dir, dispB, wallCurve, d, minC, maxC).b;
     float3 rgb = float3(rCh, gCh, bCh);
 
-    // Crystal-clear Apple Liquid Loupe optical grade: saturate(150%) brightness(1.06) contrast(1.05)
+    // Crystal-clear optical grade: saturate(150%) brightness(1.06) contrast(1.05)
     rgb = applySaturation(rgb, 1.50);
     rgb *= 1.06;
     rgb = (rgb - 0.5) * 1.05 + 0.5;
@@ -312,7 +320,7 @@ fun rememberLiquidLoupeShader(): RuntimeShader? = remember {
 
 /**
  * Memoizes the GPU Gaussian blur + Pass 2 curved-edge glass refraction AGSL `RenderEffect`
- * so scrolling and playback progress updates incur ZERO per-frame RenderEffect allocations.
+ * so scrolling and playback progress updates incur ZERO per-frame RenderEffect/RuntimeShader allocations.
  */
 @Composable
 fun rememberDockPillRenderEffect(
@@ -321,6 +329,8 @@ fun rememberDockPillRenderEffect(
     widthPx: Float,
     heightPx: Float,
     density: Float,
+    ambientTint: Color = Color.Transparent,
+    ambientStrength: Float = 0f,
 ): ComposeRenderEffect? = remember(
     shader,
     config.barBlur,
@@ -330,6 +340,8 @@ fun rememberDockPillRenderEffect(
     widthPx,
     heightPx,
     density,
+    ambientTint,
+    ambientStrength,
 ) {
     if (widthPx <= 1f || heightPx <= 1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
         return@remember null
@@ -347,6 +359,8 @@ fun rememberDockPillRenderEffect(
             shader.setFloatUniform("tintOpacity", (config.tintOpacity / 100f).coerceIn(0.05f, 0.90f))
             shader.setFloatUniform("saturation", (config.saturation / 100f).coerceIn(1.0f, 2.6f))
             shader.setFloatUniform("overLight", if (config.overLight) 1f else 0f)
+            shader.setFloatUniform("ambientTint", ambientTint.red, ambientTint.green, ambientTint.blue)
+            shader.setFloatUniform("ambientStrength", ambientStrength.coerceIn(0f, 0.18f))
             val glassEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
             if (blurEffect != null) {
                 RenderEffect.createChainEffect(glassEffect, blurEffect)
@@ -361,7 +375,8 @@ fun rememberDockPillRenderEffect(
 }
 
 /**
- * Applies Pass 3 Snell's Law overflowing 114x80dp Liquid Loupe AGSL shader to the composited dock strip.
+ * Applies Pass 3 Snell's Law overflowing Liquid Loupe AGSL shader reusing the memoized [RuntimeShader]
+ * with zero per-frame shader allocations on 4–6 GB RAM devices.
  */
 fun Modifier.auroraLiquidLoupeEffect(
     shader: RuntimeShader?,
@@ -375,9 +390,10 @@ fun Modifier.auroraLiquidLoupeEffect(
     density: Float,
     scaleX: Float,
     scaleY: Float,
+    loupeHalfWDp: Float,
     morph: Float,
 ): Modifier {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || shader == null || widthPx <= 1f || heightPx <= 1f) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || shader == null || widthPx <= 1f || heightPx <= 1f || morph <= 0.002f) {
         return this
     }
     return this.graphicsLayer {
@@ -389,6 +405,7 @@ fun Modifier.auroraLiquidLoupeEffect(
             shader.setFloatUniform("density", density)
             shader.setFloatUniform("scaleX", scaleX)
             shader.setFloatUniform("scaleY", scaleY)
+            shader.setFloatUniform("loupeHalfW", loupeHalfWDp.coerceIn(44f, 60f))
             shader.setFloatUniform("refraction", config.refraction)
             shader.setFloatUniform("chromatic", config.chromatic)
             shader.setFloatUniform("bezelPercent", config.bezelWidth.coerceIn(8f, 75f))

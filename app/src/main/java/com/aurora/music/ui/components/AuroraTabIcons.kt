@@ -254,30 +254,42 @@ private fun DrawScope.drawPersonIcon(
     py: (Float) -> Float,
     scale: Float,
 ) {
-    val headR = (if (filled) 4.05f else 3.9f) * scale
-    drawCircle(
-        color = tint,
-        radius = headR,
-        center = Offset(px(12.0f), py(7.6f)),
-    )
-
-    val shoulders = Path().apply {
-        if (filled) {
+    if (filled) {
+        drawCircle(
+            color = tint,
+            radius = 4.05f * scale,
+            center = Offset(px(12.0f), py(7.6f)),
+        )
+        val shoulders = Path().apply {
             moveTo(px(4.2f), py(19.25f))
             cubicTo(px(4.2f), py(15.9f), px(7.55f), py(13.65f), px(12.0f), py(13.65f))
             cubicTo(px(16.45f), py(13.65f), px(19.8f), py(15.9f), px(19.8f), py(19.25f))
             cubicTo(px(19.8f), py(20.05f), px(19.15f), py(20.6f), px(18.35f), py(20.6f))
             lineTo(px(5.65f), py(20.6f))
             cubicTo(px(4.85f), py(20.6f), px(4.2f), py(20.05f), px(4.2f), py(19.25f))
-        } else {
-            moveTo(px(4.4f), py(19.2f))
-            cubicTo(px(4.4f), py(15.95f), px(7.65f), py(13.75f), px(12.0f), py(13.75f))
-            cubicTo(px(16.35f), py(13.75f), px(19.6f), py(15.95f), px(19.6f), py(19.2f))
-            cubicTo(px(19.6f), py(19.95f), px(18.98f), py(20.5f), px(18.2f), py(20.5f))
-            lineTo(px(5.8f), py(20.5f))
-            cubicTo(px(5.02f), py(20.5f), px(4.4f), py(19.95f), px(4.4f), py(19.2f))
+            close()
         }
-        close()
+        drawPath(path = shoulders, color = tint)
+    } else {
+        drawCircle(
+            color = tint,
+            radius = 3.75f * scale,
+            center = Offset(px(12.0f), py(7.6f)),
+            style = Stroke(width = 1.85f * scale),
+        )
+        val shoulders = Path().apply {
+            moveTo(px(4.6f), py(19.3f))
+            cubicTo(px(4.6f), py(16.1f), px(7.75f), py(13.95f), px(12.0f), py(13.95f))
+            cubicTo(px(16.25f), py(13.95f), px(19.4f), py(16.1f), px(19.4f), py(19.3f))
+            cubicTo(px(19.4f), py(19.95f), px(18.85f), py(20.4f), px(18.15f), py(20.4f))
+            lineTo(px(5.85f), py(20.4f))
+            cubicTo(px(5.15f), py(20.4f), px(4.6f), py(19.95f), px(4.6f), py(19.3f))
+            close()
+        }
+        drawPath(
+            path = shoulders,
+            color = tint,
+            style = Stroke(width = 1.85f * scale, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
     }
-    drawPath(path = shoulders, color = tint)
 }

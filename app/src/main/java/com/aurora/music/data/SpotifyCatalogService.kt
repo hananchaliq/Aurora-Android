@@ -1,5 +1,6 @@
 package com.aurora.music.data
 
+import com.aurora.music.BuildConfig
 import com.aurora.music.model.SearchFilter
 import com.aurora.music.model.Track
 import kotlinx.coroutines.CancellationException
@@ -228,7 +229,7 @@ class SpotifyCatalogService(baseHttpClient: OkHttpClient) {
         val url = "https://api.deezer.com/search?q=$q&limit=$limit"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "AuroraMusic/1.5.0")
+            .header("User-Agent", "AuroraMusic/${BuildConfig.VERSION_NAME}")
             .header("Accept", "application/json")
             .build()
         return httpClient.newCall(req).execute().use { resp ->
@@ -269,7 +270,7 @@ class SpotifyCatalogService(baseHttpClient: OkHttpClient) {
         val url = "https://itunes.apple.com/search?term=$q&entity=song&limit=$limit&country=ID"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "AuroraMusic/1.5.0")
+            .header("User-Agent", "AuroraMusic/${BuildConfig.VERSION_NAME}")
             .header("Accept", "application/json")
             .build()
         return httpClient.newCall(req).execute().use { resp ->

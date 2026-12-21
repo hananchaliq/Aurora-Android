@@ -10,6 +10,8 @@ import com.aurora.music.model.LocalPlaylist
 import com.aurora.music.model.OfflineTrackRecord
 import com.aurora.music.model.PlayHistoryEntry
 import com.aurora.music.model.PlaybackMoodPreset
+import com.aurora.music.model.RepeatMode
+import com.aurora.music.model.ShuffleMode
 import com.aurora.music.model.Track
 import com.aurora.music.model.TrackPlayStat
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,10 @@ data class PersistedAuroraState(
     val maxOfflineMb: Int = 500,
     val autoplayEnabled: Boolean = true,
     val lyricsTimingOffsetSeconds: Float = 0f,
+    val mixAudioInBackground: Boolean = true,
+    val shuffleMode: ShuffleMode = ShuffleMode.OFF,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val pinnedPlaylistIds: List<String> = emptyList(),
     val deletedPlaylistIds: List<String> = emptyList(),
     val removedPlaylistTracks: Map<String, List<String>> = emptyMap(),
 )
@@ -80,7 +86,10 @@ class OfflineAndStatsStore(private val context: Context) {
             val loaded = json.decodeFromString<PersistedAuroraState>(stateFile.readText())
             val validOffline = loaded.offlineTracks.filter { File(it.localPath).exists() }
             val lg = loaded.liquidGlass
-            val migratedLg = if (lg.refraction == 18f && lg.chromatic == 10f && lg.bezelWidth == 26f && lg.loupePop == 1.18f) {
+            val migratedLg = if (
+                (lg.refraction == 18f && lg.chromatic == 10f && lg.bezelWidth == 26f && lg.loupePop == 1.18f) ||
+                (lg.refraction == 13f && lg.chromatic == 6f && lg.bezelWidth == 20f && lg.loupePop == 1.06f && lg.jelly == 0.70f)
+            ) {
                 LiquidGlassConfig(
                     alwaysShowLens = lg.alwaysShowLens,
                     overLight = lg.overLight,
@@ -194,6 +203,69 @@ class OfflineAndStatsStore(private val context: Context) {
     }
 
     companion object {
+        /**
+         * Builds true time-windowed top tracks (e.g. 7-day Weekly / 30-day Monthly Smart Collections)
+         * strictly from real `playedAt` timestamps in [history] (and recent [statsById] entries within
+         * the window after cross-device sync) — NEVER blindly slicing the all-time play list!
+         */
+        fun buildTimeWindowTopTracks(
+            history: List<PlayHistoryEntry>,
+            statsById: Map<String, TrackPlayStat>,
+            windowDays: Int,
+            nowMs: Long = System.currentTimeMillis(),
+            limit: Int = 25,
+        ): List<Track> {
+            val cutoffMs = nowMs - windowDays.coerceAtLeast(1).toLong() * 86_400_000L
+            data class WindowBucket(
+                val track: Track,
+                var plays: Int,
+                var listenedSec: Int,
+                var lastPlayedAt: Long,
+            )
+
+            val buckets = linkedMapOf<String, WindowBucket>()
+            for (entry in history) {
+                if (entry.playedAt < cutoffMs) continue
+                val existing = buckets[entry.track.id]
+                if (existing == null) {
+                    buckets[entry.track.id] = WindowBucket(
+                        track = entry.track,
+                        plays = 1,
+                        listenedSec = entry.listenedSeconds.coerceAtLeast(0),
+                        lastPlayedAt = entry.playedAt,
+                    )
+                } else {
+                    existing.plays += 1
+                    existing.listenedSec += entry.listenedSeconds.coerceAtLeast(0)
+                    if (entry.playedAt > existing.lastPlayedAt) {
+                        existing.lastPlayedAt = entry.playedAt
+                    }
+                }
+            }
+
+            // Include recently synced stats whose lastPlayedAt falls inside the window if missing from local history
+            for (stat in statsById.values) {
+                if (stat.lastPlayedAt < cutoffMs) continue
+                if (!buckets.containsKey(stat.track.id)) {
+                    buckets[stat.track.id] = WindowBucket(
+                        track = stat.track,
+                        plays = 1,
+                        listenedSec = stat.totalSeconds.toInt().coerceAtLeast(0),
+                        lastPlayedAt = stat.lastPlayedAt,
+                    )
+                }
+            }
+
+            return buckets.values
+                .sortedWith(
+                    compareByDescending<WindowBucket> { it.plays }
+                        .thenByDescending { it.listenedSec }
+                        .thenByDescending { it.lastPlayedAt },
+                )
+                .take(limit)
+                .map { it.track }
+        }
+
         internal fun selectOfflineTracksWithinLimit(
             tracks: List<OfflineTrackRecord>,
             maxBytes: Long,

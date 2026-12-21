@@ -44,7 +44,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
@@ -84,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.aurora.music.AuroraApplication
+import com.aurora.music.BuildConfig
 import com.aurora.music.model.AudioQuality
 import com.aurora.music.model.BatchDownloadState
 import com.aurora.music.model.CollectionDetail
@@ -100,6 +100,7 @@ import com.aurora.music.ui.components.StreakBannerCard
 import com.aurora.music.ui.theme.AuroraColors
 import com.aurora.music.ui.theme.AuroraHairlineDivider
 import com.aurora.music.ui.theme.AuroraSwitch
+import com.aurora.music.ui.theme.TabularTextStyle
 import com.aurora.music.ui.theme.auroraTactileClickable
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -1146,13 +1147,12 @@ private fun StatMetricCard(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
             .background(AuroraColors.Surface)
-            .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
-        Text(value, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = AuroraColors.TextSecondary, fontSize = 12.sp)
+        Text(value, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, style = TabularTextStyle)
+        Text(label, color = AuroraColors.TextSecondary, fontSize = 13.sp)
     }
 }
 
@@ -1286,7 +1286,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik dynamic island iphone overlay")) {
+            if (matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik dynamic island overlay")) {
                 item {
                     SettingsSectionCard(title = "Tampilan & Liquid Glass") {
                         Row(
@@ -1295,16 +1295,11 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Text("Liquid Glass Settings", color = Color.White, fontSize = 14.5.sp, modifier = Modifier.weight(1f))
-                            Text(
-                                "Refraksi ${state.liquidGlass.refraction.toInt()} • RGB ${state.liquidGlass.chromatic.toInt()}",
-                                color = AuroraColors.TextSecondary,
-                                fontSize = 12.sp,
-                            )
+                            Text("Liquid Glass", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(18.dp))
                         }
                         AuroraHairlineDivider(startIndent = 16.dp)
-                        SettingsToggleRow("Dynamic Island (iPhone 15 Pro)", state.dynamicIslandEnabled) {
+                        SettingsToggleRow("Dynamic Island", state.dynamicIslandEnabled) {
                             vm.setDynamicIslandEnabled(it)
                         }
                         if (state.dynamicIslandEnabled) {
@@ -1350,11 +1345,11 @@ fun SettingsScreen(
                 }
             }
 
-            if (matches("suara pemutaran audio kualitas autoplay sponsorblock tempo pitch crossfade eq")) {
+            if (matches("suara pemutaran audio kualitas autoplay sponsorblock tempo pitch crossfade eq jeda latar background tiktok instagram game panggilan")) {
                 item {
                     SettingsSectionCard(title = "Suara dan pemutaran") {
                         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Kualitas Audio", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                            Text("Kualitas Audio", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 AudioQuality.entries.forEach { q ->
                                     val active = state.quality == q
@@ -1374,7 +1369,7 @@ fun SettingsScreen(
                                                 AudioQuality.DATA_SAVER -> "Hemat"
                                             },
                                             color = if (active) Color.Black else Color.White,
-                                            fontSize = 12.sp,
+                                            fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
@@ -1382,7 +1377,27 @@ fun SettingsScreen(
                             }
                         }
                         AuroraHairlineDivider(startIndent = 16.dp)
-                        SettingsToggleRow("Radio Putar Otomatis (Smart YT Mix)", state.autoplayEnabled) { vm.setAutoplayEnabled(it) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Putar Tanpa Jeda di Aplikasi Lain", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "Tetap berputar saat membuka TikTok, Instagram, game, atau panggilan.",
+                                    color = AuroraColors.TextSecondary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                            AuroraSwitch(
+                                checked = state.mixAudioInBackground,
+                                onCheckedChange = { vm.updateMixAudioInBackground(it) },
+                            )
+                        }
+                        AuroraHairlineDivider(startIndent = 16.dp)
+                        SettingsToggleRow("Radio Putar Otomatis", state.autoplayEnabled) { vm.setAutoplayEnabled(it) }
                         AuroraHairlineDivider(startIndent = 16.dp)
                         SettingsToggleRow("SponsorBlock (Lewati Non-Musik)", state.sponsorBlockEnabled) { vm.setSponsorBlockEnabled(it) }
                         AuroraHairlineDivider(startIndent = 16.dp)
@@ -1574,14 +1589,10 @@ fun SettingsScreen(
                 }
             }
 
-            if (matches("tentang aurora versi metrolist auvalys auralys update pembaruan")) {
+            if (matches("tentang aurora versi update pembaruan")) {
                 item {
                     SettingsSectionCard(title = "Tentang Aurora") {
-                        SettingsInfoRow("Aplikasi", "Aurora v1.5.0 (Android • Liquid Glass)")
-                        AuroraHairlineDivider(startIndent = 16.dp)
-                        SettingsInfoRow("Core Engine", "AURORA_SYNC_V2 • Spotify Catalog • Zero-Gap Listen", AuroraColors.Mint)
-                        AuroraHairlineDivider(startIndent = 16.dp)
-                        SettingsInfoRow("Fitur Kreatif", "Live Photo 3D v2 • WA Liquid Glass • Dynamic Island")
+                        SettingsInfoRow("Versi", "Aurora v${BuildConfig.VERSION_NAME}")
                         AuroraHairlineDivider(startIndent = 16.dp)
                         Row(
                             modifier = Modifier
@@ -1595,7 +1606,7 @@ fun SettingsScreen(
                             Text(
                                 text = state.updateCheckNotice ?: "Periksa Pembaruan Aurora",
                                 color = AuroraColors.Cyan,
-                                fontSize = 14.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f),
                             )
@@ -1619,17 +1630,16 @@ private fun SettingsSectionCard(
         Text(
             text = title.uppercase(),
             color = AuroraColors.TextSecondary,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.8.sp,
+            letterSpacing = 0.7.sp,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(AuroraColors.Surface)
-                .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp)),
+                .background(AuroraColors.Surface),
         ) {
             content()
         }

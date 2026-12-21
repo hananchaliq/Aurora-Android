@@ -84,10 +84,17 @@ data class LocalPlaylist(
 )
 
 @Serializable
+data class LyricWord(
+    val timeSeconds: Double,
+    val text: String,
+)
+
+@Serializable
 data class LyricLine(
     val id: Int,
     val timeSeconds: Double? = null,
     val text: String,
+    val words: List<LyricWord> = emptyList(),
 )
 
 @Serializable
@@ -137,7 +144,9 @@ data class YTMusicSessionSummary(
     val avatarURL: String? = null,
 )
 
+@Serializable
 enum class ShuffleMode { OFF, STANDARD, SMART }
+@Serializable
 enum class RepeatMode { OFF, ALL, ONE }
 enum class QueueSource { HOME, SEARCH, PLAYLIST, LIBRARY }
 @Serializable
@@ -272,7 +281,7 @@ enum class PosterTemplate(val label: String, val badge: String) {
     POLAROID("Polaroid", "Retro"),
     MAGAZINE("Magazine", "Editorial"),
     RECEIPT("Struk", "Receiptify"),
-    LOCKSCREEN("Lockscreen 26", "iOS 26"),
+    LOCKSCREEN("Lockscreen", "Glass"),
     NEON("Neon Aura", "Glow"),
 }
 
@@ -466,8 +475,8 @@ data class LiquidGlassConfig(
     val barBlur: Float = 7f,
     val tintOpacity: Float = 38f,
     val saturation: Float = 220f,
-    val loupePop: Float = 1.06f,
-    val jelly: Float = 0.70f,
+    val loupePop: Float = 1.08f,
+    val jelly: Float = 0.82f,
     val alwaysShowLens: Boolean = false,
     val overLight: Boolean = false,
     val labels: List<String> = listOf("Beranda", "Cari", "Pustaka", "Kamu"),

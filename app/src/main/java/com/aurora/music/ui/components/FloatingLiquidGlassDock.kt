@@ -10,7 +10,6 @@ import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -36,12 +35,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -49,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -58,20 +54,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -89,6 +89,7 @@ import com.aurora.music.model.LiquidGlassConfig
 import com.aurora.music.model.Track
 import com.aurora.music.ui.theme.AuroraColors
 import com.aurora.music.ui.theme.auroraLiquidLoupeEffect
+import com.aurora.music.ui.theme.auroraTactileClickable
 import com.aurora.music.ui.theme.rememberDockPillRenderEffect
 import com.aurora.music.ui.theme.rememberDockPillShader
 import com.aurora.music.ui.theme.rememberLiquidLoupeShader
@@ -96,19 +97,64 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-enum class AuroraTab(val index: Int, val defaultLabel: String, val icon: ImageVector) {
-    HOME(0, "Beranda", Icons.Rounded.Home),
-    SEARCH(1, "Cari", Icons.Rounded.Search),
-    LIBRARY(2, "Pustaka", Icons.Rounded.LibraryMusic),
-    PROFILE(3, "Kamu", Icons.Rounded.Person),
+enum class AuroraTab(val index: Int, val defaultLabel: String) {
+    HOME(0, "Beranda"),
+    SEARCH(1, "Cari"),
+    LIBRARY(2, "Pustaka"),
+    PROFILE(3, "Kamu"),
+}
+
+private val miniAmbientPalette = listOf(
+    Color(0xFF3E9AB8), // Soft Aurora Cyan
+    Color(0xFF6B62C8), // Soft Iris
+    Color(0xFF3BA88A), // Soft Mint
+    Color(0xFFC25270), // Warm Rose
+    Color(0xFFC68448), // Warm Amber
+    Color(0xFF5676BA), // Deep Cobalt
+)
+
+private fun resolveTrackAmbientTint(track: Track): Color {
+    val key = "${track.id}_${track.artist}"
+    val idx = (key.hashCode() and Int.MAX_VALUE) % miniAmbientPalette.size
+    return miniAmbientPalette[idx]
 }
 
 /**
- * Unified Floating Liquid Glass Dock Host:
+ * Exterior-only subtle capsule elevation halo drawn strictly OUTSIDE the glass pill bounds
+ * using `ClipOp.Difference` so ZERO dark pixels ever bleed into translucent glass interiors on API 26–32!
+ */
+private fun Modifier.exteriorGlassHalo(overLight: Boolean): Modifier = this.drawBehind {
+    val r = size.height * 0.5f
+    val baseAlpha = if (overLight) 0.08f else 0.24f
+    val strokeW = 3.5.dp.toPx()
+    val halfStroke = strokeW * 0.5f
+    val interiorClip = Path().apply {
+        addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+    }
+    clipPath(interiorClip, clipOp = ClipOp.Difference) {
+        drawRoundRect(
+            color = Color.Black.copy(alpha = baseAlpha),
+            topLeft = Offset(-halfStroke, 3.dp.toPx() - halfStroke),
+            size = Size(size.width + strokeW, size.height + strokeW),
+            cornerRadius = CornerRadius(r + halfStroke, r + halfStroke),
+            style = Stroke(width = strokeW),
+        )
+        drawRoundRect(
+            color = Color.Black.copy(alpha = baseAlpha * 0.45f),
+            topLeft = Offset(-strokeW, 5.dp.toPx() - strokeW),
+            size = Size(size.width + strokeW * 2f, size.height + strokeW * 2f),
+            cornerRadius = CornerRadius(r + strokeW, r + strokeW),
+            style = Stroke(width = strokeW),
+        )
+    }
+}
+
+/**
+ * Unified Floating Liquid Glass Dock Host (Aurora v1.6.0 — 1:1 iOS Parity, Zero Water Ripple):
  * - Layer 1 (Mini-Player & Nav Bar glass): live GPU-blurred refracted backdrop on API 31+ with
  *   memoized RenderEffect (0 per-frame allocations during scroll) and clean frosted fallback on API 26–30.
- * - Layer 3 (114x80dp Liquid Loupe): 0% GPU/CPU at rest and during scroll; engages only on tab touch/drag
- *   or when `alwaysShowLens` is enabled, with Snell's Law bezel refraction and velocity jelly stretch.
+ * - Layer 3 (Adaptive 114x80dp Liquid Loupe): 0% GPU/CPU at rest and during scroll; engages only on tab
+ *   touch/drag or when `alwaysShowLens` is enabled, with Snell's Law bezel refraction and velocity jelly stretch.
  */
 @Composable
 fun FloatingLiquidGlassDockHost(
@@ -143,14 +189,16 @@ fun FloatingLiquidGlassDockHost(
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnPrevious by rememberUpdatedState(onPrevious)
 
+    // 1:1 immediate finger tracking during horizontal swipe; smooth spring rebound only on release!
+    var isMiniSwiping by remember { mutableStateOf(false) }
     var miniSwipeOffsetX by remember { mutableFloatStateOf(0f) }
-    val animatedMiniSwipeX by animateFloatAsState(
+    val reboundMiniSwipeX by animateFloatAsState(
         targetValue = miniSwipeOffsetX,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "miniSwipeX",
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMediumLow),
+        label = "miniSwipeRebound",
     )
+    val effectiveMiniSwipeX = if (isMiniSwiping) miniSwipeOffsetX else reboundMiniSwipeX
 
-    // Sync external tab changes & config toggles
     LaunchedEffect(selectedTab.index) {
         physics.syncExternalTabSelection(selectedTab.index)
     }
@@ -172,7 +220,6 @@ fun FloatingLiquidGlassDockHost(
     }
 
     val dockOverlayLayer = rememberGraphicsLayer()
-    // Independent RuntimeShader instances per glass pill prevent any per-frame uniform race!
     val miniPillShader = rememberDockPillShader()
     val navPillShader = rememberDockPillShader()
     val loupeShader = rememberLiquidLoupeShader()
@@ -204,11 +251,11 @@ fun FloatingLiquidGlassDockHost(
         val morph = physics.clampedMorph
         val loupeScaleX = physics.loupeScaleX(config.loupePop)
         val loupeScaleY = physics.loupeScaleY(config.loupePop)
+        val loupeBaseWDp = physics.loupeBaseWidthDp
+        val loupeHalfWDp = physics.loupeHalfWidthDp
         val loupeCenterXDp = physics.loupeCenterXDp(containerW)
         val loupeCenterYDp = stripHeightDp - bottomMarginDp - LiquidLoupePhysics.BAR_HEIGHT_DP * 0.5f
 
-        // Layers 1 + 2: Glass Pill Backdrops + Razor-Sharp Foreground Controls.
-        // At rest / during scroll: zero extra offscreen copy! While Loupe is visible: records cleanly at 120Hz!
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -218,7 +265,8 @@ fun FloatingLiquidGlassDockHost(
                     if (activeMorph > 0.002f) {
                         val _pos = physics.posDp
                         val _sq = physics.squash
-                        if (_pos.isFinite() && _sq.isFinite() && config.refraction.isFinite()) {
+                        val _ov = physics.barOverscrollXDp
+                        if (_pos.isFinite() && _sq.isFinite() && _ov.isFinite() && config.refraction.isFinite()) {
                             dockOverlayLayer.record {
                                 this@drawWithContent.drawContent()
                             }
@@ -243,20 +291,22 @@ fun FloatingLiquidGlassDockHost(
                         isLoading = isLoading,
                         isLiked = isLiked,
                         progress = progress,
-                        audioEnergy = audioEnergy,
                         config = config,
                         backdropLayer = backdropLayer,
                         pillShader = miniPillShader,
                         dockWidth = dockWDp.dp,
                         pressScale = physics.miniPressScale,
-                        swipeOffsetX = animatedMiniSwipeX * 0.3f,
+                        swipeOffsetX = effectiveMiniSwipeX * 0.45f,
                         onBodyPressStart = {
+                            isMiniSwiping = false
                             physics.updateMiniPlayerPressed(true)
                         },
                         onBodyDrag = { dxPx ->
+                            isMiniSwiping = abs(dxPx) > 1f
                             miniSwipeOffsetX = dxPx
                         },
                         onBodyRelease = { totalDxPx, totalDyPx ->
+                            isMiniSwiping = false
                             physics.updateMiniPlayerPressed(false)
                             val dxDp = with(density) { totalDxPx.toDp().value }
                             val dyDp = with(density) { totalDyPx.toDp().value }
@@ -281,6 +331,7 @@ fun FloatingLiquidGlassDockHost(
                             miniSwipeOffsetX = 0f
                         },
                         onBodyCancel = {
+                            isMiniSwiping = false
                             physics.updateMiniPlayerPressed(false)
                             miniSwipeOffsetX = 0f
                         },
@@ -330,10 +381,10 @@ fun FloatingLiquidGlassDockHost(
             }
         }
 
-        // Layer 3: Overflowing 114×80dp Crystal-Clear Snell's Law Liquid Loupe (0% GPU when resting!)
+        // Layer 3: Overflowing Adaptive Crystal-Clear Snell's Law Liquid Loupe (0% GPU when resting!)
         if (isLoupeVisible) {
             val padMarginDp = 26f
-            val boxWDp = LiquidLoupePhysics.LOUPE_BASE_WIDTH_DP * loupeScaleX + padMarginDp * 2f
+            val boxWDp = loupeBaseWDp * loupeScaleX + padMarginDp * 2f
             val boxHDp = LiquidLoupePhysics.LOUPE_BASE_HEIGHT_DP * loupeScaleY + padMarginDp * 2f
             val boxLeftDp = loupeCenterXDp - boxWDp * 0.5f
             val boxTopDp = loupeCenterYDp - boxHDp * 0.5f
@@ -347,13 +398,14 @@ fun FloatingLiquidGlassDockHost(
             val rootTopPx = stripTopInRootPx + boxTopPx
             val backdropW = backdropLayer.size.width.toFloat().coerceAtLeast(boxWPx)
             val backdropH = backdropLayer.size.height.toFloat().coerceAtLeast(boxHPx)
-            val validMinXPx = max(0.5f, -rootLeftPx + 0.5f)
-            val validMinYPx = max(0.5f, -rootTopPx + 0.5f)
-            val validMaxXPx = (backdropW - rootLeftPx - 0.5f).coerceIn(validMinXPx + 1f, boxWPx - 0.5f)
-            val validMaxYPx = (backdropH - rootTopPx - 0.5f).coerceIn(validMinYPx + 1f, boxHPx - 0.5f)
+            val upperMaxX = (boxWPx - 0.5f).coerceAtLeast(1.5f)
+            val upperMaxY = (boxHPx - 0.5f).coerceAtLeast(1.5f)
+            val validMinXPx = max(0.5f, -rootLeftPx + 0.5f).coerceAtMost(upperMaxX - 1f)
+            val validMinYPx = max(0.5f, -rootTopPx + 0.5f).coerceAtMost(upperMaxY - 1f)
+            val validMaxXPx = (backdropW - rootLeftPx - 0.5f).coerceIn(validMinXPx + 1f, upperMaxX)
+            val validMaxYPx = (backdropH - rootTopPx - 0.5f).coerceIn(validMinYPx + 1f, upperMaxY)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && loupeShader != null) {
-                // Full AGSL Hardware Snell's Law Liquid Loupe (1:1 Metal LiquidGlassCompositor Pass 3)
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(boxLeftPx.roundToInt(), boxTopPx.roundToInt()) }
@@ -370,6 +422,7 @@ fun FloatingLiquidGlassDockHost(
                             density = density.density,
                             scaleX = loupeScaleX,
                             scaleY = loupeScaleY,
+                            loupeHalfWDp = loupeHalfWDp,
                             morph = morph,
                         )
                         .drawBehind {
@@ -387,8 +440,8 @@ fun FloatingLiquidGlassDockHost(
                         },
                 )
             } else {
-                // API 26–32 Crystal-Clear Optical Magnifying Loupe Fallback (1.05x magnification + RGB prism rim)
-                val capWDp = LiquidLoupePhysics.LOUPE_BASE_WIDTH_DP * loupeScaleX
+                // API 26–32 Crystal-Clear Optical Magnifying Loupe Fallback
+                val capWDp = loupeBaseWDp * loupeScaleX
                 val capHDp = LiquidLoupePhysics.LOUPE_BASE_HEIGHT_DP * loupeScaleY
                 val capLeftPx = with(density) { (loupeCenterXDp - capWDp * 0.5f).dp.toPx() }
                 val capTopPx = with(density) { (loupeCenterYDp - capHDp * 0.5f).dp.toPx() }
@@ -399,7 +452,7 @@ fun FloatingLiquidGlassDockHost(
                         .offset { IntOffset(capLeftPx.roundToInt(), capTopPx.roundToInt()) }
                         .size(capWDp.dp, capHDp.dp)
                         .graphicsLayer { alpha = morph }
-                        .shadow(18.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                        .exteriorGlassHalo(config.overLight)
                         .clip(CircleShape)
                         .drawBehind {
                             drawRect(if (config.overLight) Color(0xFFF2F5FC) else AuroraColors.ObsidianBg)
@@ -463,7 +516,6 @@ private fun FloatingLiquidMiniPlayer(
     isLoading: Boolean,
     isLiked: Boolean,
     progress: Float,
-    audioEnergy: Float,
     config: LiquidGlassConfig,
     backdropLayer: GraphicsLayer,
     pillShader: android.graphics.RuntimeShader?,
@@ -487,6 +539,7 @@ private fun FloatingLiquidMiniPlayer(
     val primaryFG = if (config.overLight) Color(0xFF0B0D14) else Color.White
     val secondaryFG = if (config.overLight) Color(0xAD0F172A) else Color.White.copy(alpha = 0.72f)
     val clampedProgress = progress.coerceIn(0f, 1f)
+    val ambientTint = remember(track.id, track.artist) { resolveTrackAmbientTint(track) }
 
     Box(
         modifier = Modifier
@@ -504,15 +557,10 @@ private fun FloatingLiquidMiniPlayer(
                 pillWidthPx = coords.size.width.toFloat()
                 pillHeightPx = coords.size.height.toFloat()
             }
-            .shadow(
-                elevation = if (config.overLight) 10.dp else 20.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.65f),
-                spotColor = Color.Black.copy(alpha = 0.75f),
-            )
+            .exteriorGlassHalo(config.overLight)
             .clip(CircleShape),
     ) {
-        // LAYER 1: Live GPU blurred + curved-edge refracted glass backdrop (memoized RenderEffect, zero scroll stutter!)
+        // LAYER 1: Live GPU blurred + curved-edge refracted glass backdrop with subtle music-player ambient tint
         LiquidGlassPillBackdrop(
             backdropLayer = backdropLayer,
             pillShader = pillShader,
@@ -522,37 +570,19 @@ private fun FloatingLiquidMiniPlayer(
             pillWidthPx = pillWidthPx,
             pillHeightPx = pillHeightPx,
             density = density.density,
+            ambientTint = ambientTint,
+            ambientStrength = if (config.overLight) 0.06f else 0.11f,
         )
 
-        // LAYER 2: Crisp Foreground Controls (Exact iOS Mini-Player: top hairline progress + artwork + controls)
+        // LAYER 2: Crisp Music-Player Foreground (clean 42dp artwork + marquee + spring controls + bottom hairline progress)
         Box(modifier = Modifier.fillMaxSize()) {
-            // Top crisp white hairline progress bar (inset 26dp horizontally, 2.5dp from top — exact iOS!)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 26.dp)
-                    .padding(top = 2.5.dp)
-                    .height(2.2.dp)
-                    .clip(CircleShape)
-                    .background(primaryFG.copy(alpha = 0.14f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(clampedProgress.coerceAtLeast(0.02f))
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(primaryFG.copy(alpha = 0.92f)),
-                )
-            }
-
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Interactive left+center area (tap to open, swipe horizontally to skip, swipe up to expand)
+                // Interactive left+center area (tap to open, 1:1 horizontal swipe to skip, swipe up to expand)
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -566,23 +596,32 @@ private fun FloatingLiquidMiniPlayer(
                                 var lastX = startX
                                 var lastY = startY
                                 var cancelled = false
+                                var lockedHorizontal = false
                                 while (true) {
                                     val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull() ?: break
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) {
                                         lastX = change.position.x
                                         lastY = change.position.y
+                                        if (lockedHorizontal) change.consume()
                                         break
                                     }
                                     lastX = change.position.x
                                     lastY = change.position.y
                                     val dx = lastX - startX
                                     val dy = lastY - startY
-                                    val dragDx = if (abs(dx) > 12f && abs(dx) > abs(dy)) dx else 0f
-                                    onBodyDrag(dragDx)
-                                    if (change.isConsumed) {
-                                        cancelled = true
-                                        break
+                                    if (!lockedHorizontal && abs(dx) > 10f && abs(dx) > abs(dy)) {
+                                        lockedHorizontal = true
+                                    }
+                                    if (lockedHorizontal) {
+                                        change.consume()
+                                        onBodyDrag(dx)
+                                    } else {
+                                        onBodyDrag(0f)
+                                        if (change.isConsumed) {
+                                            cancelled = true
+                                            break
+                                        }
                                     }
                                 }
                                 if (cancelled) {
@@ -595,34 +634,17 @@ private fun FloatingLiquidMiniPlayer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(modifier = Modifier.size(42.dp)) {
-                        AsyncImage(
-                            model = track.upgradedArtworkUrl(),
-                            contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(AuroraColors.Elevated),
-                        )
-                        if (isPlaying) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(2.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0x9E000000))
-                                    .padding(horizontal = 4.dp, vertical = 2.5.dp),
-                            ) {
-                                AuroraPlayingBars(
-                                    isPlaying = true,
-                                    barHeightDp = 9f,
-                                    barWidthDp = 2f,
-                                    audioEnergy = audioEnergy,
-                                )
-                            }
-                        }
-                    }
+                    // Clean unobstructed 42dp cover art with subtle 1px neutral glass rim
+                    AsyncImage(
+                        model = track.upgradedArtworkUrl(),
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AuroraColors.Elevated)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                    )
 
                     Column(
                         modifier = Modifier.weight(1f),
@@ -631,7 +653,7 @@ private fun FloatingLiquidMiniPlayer(
                         Text(
                             text = track.title,
                             color = primaryFG,
-                            fontSize = 13.5.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             modifier = Modifier
@@ -661,7 +683,7 @@ private fun FloatingLiquidMiniPlayer(
                         Text(
                             text = track.artist,
                             color = secondaryFG,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -669,7 +691,7 @@ private fun FloatingLiquidMiniPlayer(
                     }
                 }
 
-                // Trailing Controls (Heart, Solid White Play/Pause Circle, Next — exact iOS spacing!)
+                // Trailing Tactile Spring Controls (Heart, Solid Play/Pause Circle, Next)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -677,8 +699,7 @@ private fun FloatingLiquidMiniPlayer(
                     Box(
                         modifier = Modifier
                             .size(width = 34.dp, height = 40.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onToggleLike),
+                            .auroraTactileClickable(pressedScale = 0.84f, onClick = onToggleLike),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -692,9 +713,9 @@ private fun FloatingLiquidMiniPlayer(
                     Box(
                         modifier = Modifier
                             .size(37.dp)
+                            .auroraTactileClickable(pressedScale = 0.86f, onClick = onTogglePlay)
                             .clip(CircleShape)
-                            .background(if (config.overLight) Color.Black else Color.White)
-                            .clickable(onClick = onTogglePlay),
+                            .background(if (config.overLight) Color.Black else Color.White),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (isLoading) {
@@ -718,8 +739,7 @@ private fun FloatingLiquidMiniPlayer(
                     Box(
                         modifier = Modifier
                             .size(width = 32.dp, height = 40.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onNext),
+                            .auroraTactileClickable(pressedScale = 0.84f, onClick = onNext),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -730,6 +750,26 @@ private fun FloatingLiquidMiniPlayer(
                         )
                     }
                 }
+            }
+
+            // Clean bottom hairline progress bar hugging the pill curve
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 2.dp)
+                    .height(2.dp)
+                    .clip(CircleShape)
+                    .background(primaryFG.copy(alpha = 0.14f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(clampedProgress.coerceAtLeast(0.02f))
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(primaryFG.copy(alpha = 0.90f)),
+                )
             }
         }
     }
@@ -765,6 +805,11 @@ private fun FloatingLiquidGlassNavBar(
         modifier = Modifier
             .width(dockWidth)
             .height(LiquidLoupePhysics.BAR_HEIGHT_DP.dp)
+            .graphicsLayer {
+                translationX = physics.barOverscrollXDp.dp.toPx()
+                scaleX = physics.barElasticScaleX * physics.barTapScale
+                scaleY = physics.barElasticScaleY * physics.barTapScale
+            }
             .onGloballyPositioned { coords ->
                 val p = coords.positionInRoot()
                 barLeftInRoot = p.x
@@ -772,12 +817,7 @@ private fun FloatingLiquidGlassNavBar(
                 barWidthPx = coords.size.width.toFloat()
                 barHeightPx = coords.size.height.toFloat()
             }
-            .shadow(
-                elevation = if (config.overLight) 10.dp else 22.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.68f),
-                spotColor = Color.Black.copy(alpha = 0.78f),
-            )
+            .exteriorGlassHalo(config.overLight)
             .clip(CircleShape),
     ) {
         // LAYER 1: Live GPU Blurred + Curved-Edge Refracted Glass Backdrop ONLY (zero distortion on icons!)
@@ -807,7 +847,7 @@ private fun FloatingLiquidGlassNavBar(
                         var cancelled = false
                         while (true) {
                             val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: break
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             lastLocalXDp = with(density) { change.position.x.toDp().value }
                             if (!change.pressed) {
                                 change.consume()
@@ -830,10 +870,9 @@ private fun FloatingLiquidGlassNavBar(
             contentAlignment = Alignment.CenterStart,
         ) {
             // Borderless resting translucent active pill (melts smoothly into the overflowing Liquid Loupe!)
-            val pillOffsetXPx = with(density) { physics.posDp.dp.toPx() }
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(pillOffsetXPx.roundToInt(), 0) }
+                    .offset { IntOffset(physics.posDp.dp.toPx().roundToInt(), 0) }
                     .width(tabWidthDp.dp)
                     .height(LiquidLoupePhysics.TRACK_HEIGHT_DP.dp)
                     .graphicsLayer {
@@ -845,7 +884,7 @@ private fun FloatingLiquidGlassNavBar(
                     .background(restPillColor),
             )
 
-            // 4 Crisp Navigation Items (Pure White Active — Exact iOS `AuroraTabIcon` + 10.75sp Labels)
+            // 4 Crisp Navigation Items (Pure White Active — Exact iOS `AuroraTabIcon` + 11.5sp Labels)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -890,11 +929,11 @@ private fun FloatingLiquidGlassNavBar(
                                 scaleY = iconPopScale
                             },
                         )
-                        Spacer(Modifier.height(2.5.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = label,
                             color = fgColor,
-                            fontSize = 10.75.sp,
+                            fontSize = 11.sp,
                             fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
                             letterSpacing = (-0.1).sp,
                             maxLines = 1,
@@ -909,10 +948,9 @@ private fun FloatingLiquidGlassNavBar(
 
 /**
  * Draws the live scrolling `backdropLayer` aligned to the pill's screen coordinates and applies:
- * - API 33+: Memoized GPU Gaussian Blur + AGSL `DOCK_PILL_GLASS_AGSL` (220% sat, 10dp curved bezel
- *            refraction, 38% tint, 152deg 1px specular rim — zero per-frame allocations & zero water ripple!)
- * - API 31–32: Memoized Native GPU Blur + Compose Canvas glass tint & 152deg Apple specular rim
- * - API 26–30: Refined frosted obsidian glass surface + 152deg Apple specular rim
+ * - API 33+: Memoized GPU Gaussian Blur + AGSL `DOCK_PILL_GLASS_AGSL`
+ * - API 31–32: Memoized Native GPU Blur + Compose Canvas glass tint & 152deg specular rim
+ * - API 26–30: Refined frosted obsidian glass surface + 152deg specular rim
  */
 @Composable
 private fun LiquidGlassPillBackdrop(
@@ -924,6 +962,8 @@ private fun LiquidGlassPillBackdrop(
     pillWidthPx: Float,
     pillHeightPx: Float,
     density: Float,
+    ambientTint: Color = Color.Transparent,
+    ambientStrength: Float = 0f,
 ) {
     val hasAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pillShader != null
 
@@ -934,6 +974,8 @@ private fun LiquidGlassPillBackdrop(
             widthPx = pillWidthPx,
             heightPx = pillHeightPx,
             density = density,
+            ambientTint = ambientTint,
+            ambientStrength = ambientStrength,
         )
         Box(
             modifier = Modifier
@@ -952,7 +994,6 @@ private fun LiquidGlassPillBackdrop(
         )
     }
 
-    // For API < 33 (Android 8–12), paint the exact iOS tint, top glass highlight, and 152deg specular rim
     if (!hasAgsl) {
         val tintAlpha = (config.tintOpacity / 100f).coerceIn(0.18f, 0.85f)
         val fallbackFill = if (config.overLight) {
@@ -964,6 +1005,13 @@ private fun LiquidGlassPillBackdrop(
             modifier = Modifier
                 .fillMaxSize()
                 .background(fallbackFill)
+                .then(
+                    if (ambientStrength > 0.001f) {
+                        Modifier.background(ambientTint.copy(alpha = ambientStrength.coerceIn(0f, 0.16f)))
+                    } else {
+                        Modifier
+                    },
+                )
                 .background(
                     Brush.verticalGradient(
                         listOf(

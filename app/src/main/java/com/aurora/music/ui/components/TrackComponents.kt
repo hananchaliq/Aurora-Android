@@ -107,6 +107,7 @@ import com.aurora.music.model.MusicCollectionItem
 import com.aurora.music.model.Track
 import com.aurora.music.model.formatDuration
 import com.aurora.music.ui.theme.AuroraColors
+import com.aurora.music.ui.theme.TabularTextStyle
 import com.aurora.music.ui.theme.auroraTactileClickable
 import kotlin.math.PI
 import kotlin.math.abs
@@ -195,18 +196,13 @@ fun StreakBannerCard(
             .auroraTactileClickable(pressedScale = 0.97f, onClick = onClick)
             .clip(RoundedCornerShape(18.dp))
             .background(AuroraColors.Surface)
-            .border(
-                width = 0.8.dp,
-                color = if (active) AuroraColors.StreakFlame.copy(alpha = 0.28f) else AuroraColors.HairlineBorder,
-                shape = RoundedCornerShape(18.dp),
-            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         AnimatedTikTokStreakFlame(
             active = active,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(44.dp),
         )
 
         Column(
@@ -222,6 +218,7 @@ fun StreakBannerCard(
                     color = Color.White,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
+                    style = TabularTextStyle,
                 )
                 Text(
                     text = "hari berturut-turut",
@@ -233,12 +230,12 @@ fun StreakBannerCard(
             }
             Text(
                 text = when {
-                    active -> "Berkobar! Jaga terus nyala streak musikmu"
-                    displayDays == 0 -> "Belum ada streak. Putar satu lagu hari ini untuk menyalakan api!"
-                    else -> "Apimu sedang istirahat. Putar satu lagu hari ini agar menyala lagi"
+                    active -> "Aktif hari ini. Jaga konsistensi streak musikmu"
+                    displayDays == 0 -> "Putar satu lagu hari ini untuk memulai streak"
+                    else -> "Putar satu lagu hari ini agar streak tetap menyala"
                 },
                 color = AuroraColors.TextTertiary,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -607,9 +604,10 @@ fun AuroraTrackRow(
                 Text(
                     text = "$indexNumber",
                     color = if (isCurrent) AuroraColors.Cyan else AuroraColors.TextTertiary,
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
+                    style = TabularTextStyle,
                     modifier = Modifier.width(24.dp),
                 )
             }
@@ -666,11 +664,11 @@ fun AuroraTrackRow(
                     if (track.isExplicit) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color.White.copy(alpha = 0.20f))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .padding(horizontal = 4.5.dp, vertical = 1.dp),
                         ) {
-                            Text("E", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text("E", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -683,14 +681,14 @@ fun AuroraTrackRow(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(AuroraColors.SpotifyGreen.copy(alpha = 0.18f))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
                         ) {
                             Text(
                                 text = "Spotify",
-                                color = AuroraColors.SpotifyGreen,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
+                                color = AuroraColors.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
@@ -705,7 +703,7 @@ fun AuroraTrackRow(
                     Text(
                         text = track.artist,
                         color = AuroraColors.TextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -714,7 +712,8 @@ fun AuroraTrackRow(
                         Text(
                             text = "• ${formatDuration(track.durationSeconds)}",
                             color = AuroraColors.TextTertiary,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
+                            style = TabularTextStyle,
                             maxLines = 1,
                         )
                     }

@@ -15,6 +15,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.AuroraAvailableUpdate
@@ -63,6 +64,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,6 +78,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlin.random.Random
 
 data class AuroraUiState(
     val currentTrack: Track? = null,
@@ -87,10 +90,11 @@ data class AuroraUiState(
     val isSeeking: Boolean = false,
     val currentTimeSeconds: Double = 0.0,
     val durationSeconds: Double = 0.0,
-    val streamBadge: String = "AAC • AD-FREE",
+    val streamBadge: String = "AAC",
     val playbackError: String? = null,
     val shuffleMode: ShuffleMode = ShuffleMode.OFF,
     val repeatMode: RepeatMode = RepeatMode.OFF,
+    val mixAudioInBackground: Boolean = true,
     val quality: AudioQuality = AudioQuality.HIGH,
     val eqPreset: AudioEQPreset = AudioEQPreset.FLAT,
     val eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
@@ -135,8 +139,10 @@ data class AuroraUiState(
 
     val ytHistory: List<Track> = emptyList(),
     val ytPlaylists: List<MusicCollectionItem> = emptyList(),
+    val ytAlbums: List<MusicCollectionItem> = emptyList(),
     val likedTracks: List<Track> = emptyList(),
     val localPlaylists: List<LocalPlaylist> = emptyList(),
+    val pinnedPlaylistIds: Set<String> = emptySet(),
     val offlineTracks: List<OfflineTrackRecord> = emptyList(),
     val downloadingIds: Set<String> = emptySet(),
     val batchDownload: BatchDownloadState? = null,
@@ -163,7 +169,7 @@ data class AuroraUiState(
 class AuroraViewModel(application: Application) : AndroidViewModel(application) {
     val authStore = YTMusicAuthStore(application)
     val ytClient = YTMusicClient(authStore)
-    val lyricsSpotifyService = LyricsAndSpotifyService(ytClient.httpClient)
+    val lyricsSpotifyService = LyricsAndSpotifyService(ytClient.httpClient, application.cacheDir)
     val spotifyCatalog = SpotifyCatalogService(ytClient.httpClient)
     val updateChecker = AuroraUpdateChecker(application, ytClient.httpClient)
     val store = OfflineAndStatsStore(application)
@@ -183,9 +189,12 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     private var originalPlaylistOrder: List<Track> = emptyList()
     private var activeQueueSource: QueueSource = QueueSource.HOME
     private val recentlyPlayedSessionIds = LinkedHashSet<String>()
+    private val manualQueueIds = LinkedHashSet<String>()
     private var sponsorSegments: List<SponsorBlockSegment> = emptyList()
     private val skippedSegments = mutableSetOf<String>()
     private var playGeneration = 0
+    private var queueSessionGen = 0L
+    private var translationGeneration = 0L
     private var seekResumePlaying = false
     private var sleepTimerJob: Job? = null
     private var searchJob: Job? = null
@@ -194,7 +203,17 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     private var actionToastClearJob: Job? = null
     private var sponsorNoticeJob: Job? = null
     private var autoplayRadioJob: Job? = null
+    private var smartTailJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var lyricsFetchedWithDuration: Double = 0.0
     private var crossfadeFadeInJob: Job? = null
+    private var volumeFadeJob: Job? = null
+    private var switchTransitionJob: Job? = null
+    private var fadeGeneration: Long = 0L
+    private var isVolumeFading: Boolean = false
+    private var isFadingOutToPause: Boolean = false
+    private var pendingSmoothFadeInOnReady: Boolean = false
     private var batchDownloadJob: Job? = null
     private var pendingFadeInOnReady = false
     private var isCrossfadeAttenuated = false
@@ -229,8 +248,12 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 session = authStore.getSummary(),
+                shuffleMode = persisted.shuffleMode,
+                repeatMode = persisted.repeatMode,
+                mixAudioInBackground = persisted.mixAudioInBackground,
                 likedTracks = persisted.likedTracks,
                 localPlaylists = persisted.localPlaylists,
+                pinnedPlaylistIds = persisted.pinnedPlaylistIds.toSet(),
                 offlineTracks = persisted.offlineTracks,
                 history = persisted.history,
                 statsById = persisted.statsById,
@@ -262,6 +285,14 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         AuroraDynamicIslandBridge.onTogglePlay = { togglePlayPause() }
         AuroraDynamicIslandBridge.onNext = { nextTrack() }
         AuroraDynamicIslandBridge.onPrevious = { previousTrack() }
+        AuroraPlayerHolder.isViewModelAttached = true
+        AuroraPlayerHolder.cancelBackgroundLoad()
+        AuroraPlayerHolder.sharedYtClient = ytClient
+        AuroraPlayerHolder.onSkipNext = { nextTrack() }
+        AuroraPlayerHolder.onSkipPrevious = { previousTrack() }
+        AuroraPlayerHolder.onSmoothPause = { smoothPause() }
+        AuroraPlayerHolder.onSmoothResume = { smoothResume() }
+        AuroraPlayerHolder.updateAudioFocusPolicy(persisted.mixAudioInBackground)
         syncDynamicIslandBridge(updateService = true)
 
         applyRestoredAudioSettingsToEngine(
@@ -315,11 +346,14 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                     initEqualizerSafe()
                     if (pendingFadeInOnReady) {
                         startCrossfadeFadeIn()
+                    } else if (pendingSmoothFadeInOnReady) {
+                        startSmoothFadeIn()
                     }
                 } else {
                     AuroraPlayerHolder.resetAudioEnergy()
                     if (!exoPlayer.playWhenReady) {
-                        resetCrossfadeVolume()
+                        // Never spike volume back to 1f right when pausing!
+                        resetCrossfadeVolume(restoreVolume = false)
                     }
                 }
                 _uiState.update { it.copy(isPlaying = isPlaying) }
@@ -343,20 +377,29 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                             durationSeconds = durSec ?: it.durationSeconds,
                         )
                     }
+                    if (durSec != null && durSec > 15.0) {
+                        maybeReresolveLyricsForTrueDuration(durSec)
+                    }
                     initEqualizerSafe()
-                    if (exoPlayer.isPlaying && pendingFadeInOnReady) {
-                        startCrossfadeFadeIn()
+                    if (exoPlayer.isPlaying) {
+                        if (pendingFadeInOnReady) {
+                            startCrossfadeFadeIn()
+                        } else if (pendingSmoothFadeInOnReady) {
+                            startSmoothFadeIn()
+                        }
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
                     val st = _uiState.value
                     if (st.repeatMode == RepeatMode.ONE) {
+                        _uiState.update { it.copy(currentTimeSeconds = 0.0) }
+                        st.currentTrack?.let(::recordHistory)
                         if (st.crossfadeSeconds > 0) {
                             crossfadeFadeInJob?.cancel()
                             pendingFadeInOnReady = true
                             isCrossfadeAttenuated = true
                             exoPlayer.volume = 0.15f
                         } else {
-                            resetCrossfadeVolume()
+                            resetCrossfadeVolume(restoreVolume = true)
                         }
                         exoPlayer.seekTo(0)
                         exoPlayer.playWhenReady = true
@@ -370,7 +413,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                resetCrossfadeVolume()
+                resetCrossfadeVolume(restoreVolume = true)
                 _uiState.update {
                     it.copy(
                         isLoadingStream = false,
@@ -384,19 +427,178 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         exoPlayer.addListener(listener)
     }
 
-    private fun resetCrossfadeVolume() {
+    private fun resetCrossfadeVolume(restoreVolume: Boolean = true) {
         crossfadeFadeInJob?.cancel()
         crossfadeFadeInJob = null
         pendingFadeInOnReady = false
         isCrossfadeAttenuated = false
-        if (exoPlayer.volume != 1.0f) {
+        if (restoreVolume) {
+            volumeFadeJob?.cancel()
+            volumeFadeJob = null
+            switchTransitionJob?.cancel()
+            switchTransitionJob = null
+            fadeGeneration++
+            isVolumeFading = false
+            isFadingOutToPause = false
+            pendingSmoothFadeInOnReady = false
+            if (exoPlayer.volume != 1.0f) {
+                exoPlayer.volume = 1.0f
+            }
+        }
+    }
+
+    /**
+     * Spotify-style 220ms eased quadratic pause fade-out (11×20ms steps -> pause).
+     * Cancellable immediately if the user taps Play mid-fade; never snaps volume to 1f before pausing.
+     */
+    private fun smoothPause(onPaused: (() -> Unit)? = null) {
+        AuroraPlayerHolder.cancelBackgroundLoad()
+        switchTransitionJob?.cancel()
+        switchTransitionJob = null
+        volumeFadeJob?.cancel()
+        crossfadeFadeInJob?.cancel()
+        crossfadeFadeInJob = null
+        pendingFadeInOnReady = false
+        pendingSmoothFadeInOnReady = false
+        isCrossfadeAttenuated = false
+        val gen = ++fadeGeneration
+        val startVol = exoPlayer.volume.coerceIn(0f, 1f)
+        if (!exoPlayer.isPlaying || startVol <= 0.02f) {
+            isVolumeFading = false
+            isFadingOutToPause = false
+            exoPlayer.playWhenReady = false
+            exoPlayer.pause()
+            onPaused?.invoke()
+            return
+        }
+        isVolumeFading = true
+        isFadingOutToPause = true
+        volumeFadeJob = viewModelScope.launch {
+            val steps = 11
+            val stepDelayMs = 20L
+            for (i in 1..steps) {
+                delay(stepDelayMs)
+                if (gen != fadeGeneration) return@launch
+                val t = i.toFloat() / steps.toFloat()
+                val eased = (1f - t * t).coerceIn(0f, 1f)
+                exoPlayer.volume = startVol * eased
+            }
+            if (gen != fadeGeneration) return@launch
+            exoPlayer.volume = 0f
+            exoPlayer.playWhenReady = false
+            exoPlayer.pause()
+            isVolumeFading = false
+            isFadingOutToPause = false
+            onPaused?.invoke()
+        }
+    }
+
+    /**
+     * Spotify-style 180ms smooth resume fade-in (9×20ms steps, current/0f -> 1f).
+     */
+    private fun smoothResume() {
+        volumeFadeJob?.cancel()
+        crossfadeFadeInJob?.cancel()
+        crossfadeFadeInJob = null
+        pendingFadeInOnReady = false
+        pendingSmoothFadeInOnReady = false
+        isCrossfadeAttenuated = false
+        isFadingOutToPause = false
+        val gen = ++fadeGeneration
+        val startVol = if (exoPlayer.isPlaying) exoPlayer.volume.coerceIn(0f, 0.95f) else 0f
+        isVolumeFading = true
+        exoPlayer.volume = startVol
+        exoPlayer.playWhenReady = true
+        exoPlayer.play()
+        AuroraPlayerHolder.ensureServiceStarted(getApplication(), allowForegroundFallback = true)
+        volumeFadeJob = viewModelScope.launch {
+            val steps = 9
+            val stepDelayMs = 20L
+            for (i in 1..steps) {
+                delay(stepDelayMs)
+                if (gen != fadeGeneration) return@launch
+                if (!exoPlayer.playWhenReady) {
+                    isVolumeFading = false
+                    return@launch
+                }
+                val t = i.toFloat() / steps.toFloat()
+                val eased = 1f - (1f - t) * (1f - t)
+                exoPlayer.volume = (startVol + (1f - startVol) * eased).coerceIn(0f, 1f)
+            }
+            if (gen != fadeGeneration) return@launch
             exoPlayer.volume = 1.0f
+            isVolumeFading = false
+        }
+    }
+
+    private fun startSmoothFadeIn() {
+        volumeFadeJob?.cancel()
+        pendingSmoothFadeInOnReady = false
+        isFadingOutToPause = false
+        val gen = ++fadeGeneration
+        isVolumeFading = true
+        exoPlayer.volume = 0f
+        volumeFadeJob = viewModelScope.launch {
+            val steps = 9
+            val stepDelayMs = 20L
+            for (i in 1..steps) {
+                delay(stepDelayMs)
+                if (gen != fadeGeneration) return@launch
+                if (!exoPlayer.playWhenReady) {
+                    isVolumeFading = false
+                    return@launch
+                }
+                val t = i.toFloat() / steps.toFloat()
+                val eased = 1f - (1f - t) * (1f - t)
+                exoPlayer.volume = eased.coerceIn(0f, 1f)
+            }
+            if (gen != fadeGeneration) return@launch
+            exoPlayer.volume = 1.0f
+            isVolumeFading = false
+        }
+    }
+
+    /**
+     * Brief 120ms fade-out before manual track switches so skips feel silky instead of harsh digital clicks.
+     */
+    private fun switchTrackWithBriefFade(action: () -> Unit) {
+        switchTransitionJob?.cancel()
+        if (!exoPlayer.isPlaying || exoPlayer.volume <= 0.05f) {
+            action()
+            return
+        }
+        volumeFadeJob?.cancel()
+        crossfadeFadeInJob?.cancel()
+        val gen = ++fadeGeneration
+        val startVol = exoPlayer.volume.coerceIn(0.05f, 1f)
+        isVolumeFading = true
+        switchTransitionJob = viewModelScope.launch {
+            val steps = 6
+            val stepDelayMs = 20L
+            for (i in 1..steps) {
+                delay(stepDelayMs)
+                if (gen != fadeGeneration) return@launch
+                val t = i.toFloat() / steps.toFloat()
+                exoPlayer.volume = (startVol * (1f - t * t)).coerceIn(0f, 1f)
+            }
+            if (gen != fadeGeneration) return@launch
+            switchTransitionJob = null
+            isVolumeFading = false
+            action()
         }
     }
 
     private fun startCrossfadeFadeIn() {
+        switchTransitionJob?.cancel()
+        switchTransitionJob = null
+        volumeFadeJob?.cancel()
+        volumeFadeJob = null
         crossfadeFadeInJob?.cancel()
+        fadeGeneration++
+        isVolumeFading = false
+        isFadingOutToPause = false
         pendingFadeInOnReady = false
+        pendingSmoothFadeInOnReady = false
         isCrossfadeAttenuated = true
         exoPlayer.volume = 0.15f
         crossfadeFadeInJob = viewModelScope.launch {
@@ -405,7 +607,6 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             for (i in 1..steps) {
                 delay(stepDelayMs)
                 if (!exoPlayer.isPlaying) {
-                    exoPlayer.volume = 1.0f
                     isCrossfadeAttenuated = false
                     return@launch
                 }
@@ -471,7 +672,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     // Smooth crossfade volume ramp over final crossfadeSeconds when next track / repeat / autoplay is active
-                    if (latest.isPlaying && crossfadeFadeInJob?.isActive != true && !pendingFadeInOnReady) {
+                    if (latest.isPlaying && !isVolumeFading && crossfadeFadeInJob?.isActive != true && !pendingFadeInOnReady && !pendingSmoothFadeInOnReady) {
                         val hasNext = latest.currentIndex in 0 until (latest.queue.size - 1)
                         val canCrossfade = shouldCrossfadeOut(
                             crossfadeSeconds = latest.crossfadeSeconds,
@@ -521,6 +722,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 val ytHist = ytClient.getHistory()
                 val ytLiked = ytClient.getLiked()
                 val ytPls = ytClient.getLibraryPlaylists()
+                val ytAlbs = ytClient.fetchLikedAlbums()
                 val mergedLiked = (ytLiked + persisted.likedTracks).distinctBy { it.id }
                 persisted = persisted.copy(likedTracks = mergedLiked)
                 store.save(persisted)
@@ -528,6 +730,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         ytHistory = ytHist,
                         ytPlaylists = ytPls,
+                        ytAlbums = ytAlbs,
                         likedTracks = mergedLiked,
                     )
                 }
@@ -617,12 +820,15 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     fun signOutYouTubeMusic() {
         cloudSyncPushJob?.cancel()
         vaultPlaylistId = null
+        ytClient.clearStreamCache()
         authStore.signOut()
         _uiState.update {
             it.copy(
                 session = YTMusicSessionSummary(),
                 ytHistory = emptyList(),
                 ytPlaylists = emptyList(),
+                ytAlbums = emptyList(),
+                selectedCollection = null,
                 lastCloudSyncAt = null,
             )
         }
@@ -724,6 +930,85 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(recentSearches = emptyList()) }
     }
 
+    private fun recordSessionPlayed(trackId: String) {
+        if (trackId.isBlank()) return
+        recentlyPlayedSessionIds.remove(trackId)
+        recentlyPlayedSessionIds.add(trackId)
+        while (recentlyPlayedSessionIds.size > 50) {
+            val oldest = recentlyPlayedSessionIds.firstOrNull() ?: break
+            recentlyPlayedSessionIds.remove(oldest)
+        }
+    }
+
+    private fun currentPlayCountsMap(): Map<String, Int> {
+        return persisted.statsById.mapValues { it.value.playCount }
+    }
+
+    private fun syncBackgroundQueueSnapshot() {
+        val st = _uiState.value
+        AuroraPlayerHolder.updateBackgroundQueueSnapshot(
+            queue = st.queue,
+            currentIndex = st.currentIndex,
+            repeatMode = st.repeatMode,
+            quality = st.quality,
+            offlineTracks = st.offlineTracks,
+        )
+    }
+
+    /**
+     * Asynchronously resolves the next track's stream URL (and wrap-around `queue[0]` when `RepeatMode.ALL`)
+     * so track transitions start instantaneously with zero buffering gap!
+     */
+    private fun prefetchNextTrack() {
+        prefetchJob?.cancel()
+        val st = _uiState.value
+        if (st.queue.size <= 1 || st.currentIndex !in st.queue.indices) return
+        val nextIndex = when {
+            st.currentIndex + 1 < st.queue.size -> st.currentIndex + 1
+            st.repeatMode == RepeatMode.ALL -> 0
+            else -> return
+        }
+        val candidate = st.queue.getOrNull(nextIndex) ?: return
+        val isOffline = st.offlineTracks.any { it.id == candidate.id && File(it.localPath).exists() }
+        if (isOffline) return
+
+        prefetchJob = viewModelScope.launch {
+            delay(650L)
+            val target = if (candidate.isSpotifyCatalog) {
+                spotifyCatalog.getCachedResolvedTrack(candidate) ?: return@launch
+            } else {
+                candidate
+            }
+            runCatching {
+                ytClient.resolveAudioStream(target.id, _uiState.value.quality, forceRefresh = false)
+            }
+        }
+    }
+
+    private fun maybeReresolveLyricsForTrueDuration(trueDurationSec: Double) {
+        val st = _uiState.value
+        val track = st.currentTrack ?: return
+        if (trueDurationSec <= 15.0) return
+        if (lyricsFetchedWithDuration > 15.0) return
+        if (st.lyrics?.isSynced == true) return
+        val expectedGen = playGeneration
+        lyricsFetchedWithDuration = trueDurationSec
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
+            val fetched = lyricsSpotifyService.fetchLyrics(
+                title = track.title,
+                artist = track.artist,
+                durationSeconds = trueDurationSec,
+                videoId = track.id,
+                forceRefresh = true,
+                ytNativeFallback = { ytClient.fetchNativeLyrics(track.id) },
+            )
+            if (expectedGen == playGeneration && fetched != null) {
+                _uiState.update { it.copy(lyrics = fetched, isLoadingLyrics = false) }
+            }
+        }
+    }
+
     fun playTrack(track: Track, contextQueue: List<Track> = emptyList(), source: QueueSource = QueueSource.HOME) {
         val initialTrack = if (track.isSpotifyCatalog) {
             spotifyCatalog.getCachedResolvedTrack(track) ?: track
@@ -731,17 +1016,19 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             track
         }
         activeQueueSource = source
-        recentlyPlayedSessionIds.add(initialTrack.id)
-        if (recentlyPlayedSessionIds.size > 60) {
-            recentlyPlayedSessionIds.remove(recentlyPlayedSessionIds.first())
-        }
+        queueSessionGen++
+        translationGeneration++
+        recordSessionPlayed(initialTrack.id)
+        manualQueueIds.clear()
+        smartTailJob?.cancel()
+        autoplayRadioJob?.cancel()
 
         val st = _uiState.value
         val mappedContext = contextQueue.map { item ->
             if (item.id == track.id) initialTrack else item
         }
         val fullList = if (mappedContext.any { it.id == initialTrack.id }) {
-            mappedContext
+            mappedContext.distinctBy { it.id }
         } else {
             (listOf(initialTrack) + mappedContext).distinctBy { it.id }
         }
@@ -751,20 +1038,26 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             listOf(initialTrack)
         } else {
             originalPlaylistOrder = fullList
-            if (st.shuffleMode != ShuffleMode.OFF && fullList.size > 1) {
-                SmartQueueCurator.smartShuffleQueue(
-                    tracks = fullList,
-                    currentTrack = initialTrack,
-                    ytMusicHistory = st.ytHistory,
-                    likedTrackIDs = st.likedTracks.map { it.id }.toSet(),
-                    recentlyPlayedSessionIDs = recentlyPlayedSessionIds,
-                )
-            } else {
-                fullList
+            when {
+                st.shuffleMode == ShuffleMode.STANDARD && fullList.size > 1 -> {
+                    SmartQueueCurator.fisherYatesShuffleWithArtistSpacing(fullList, initialTrack)
+                }
+                st.shuffleMode == ShuffleMode.SMART && fullList.size > 1 -> {
+                    SmartQueueCurator.smartShuffleQueue(
+                        tracks = fullList,
+                        currentTrack = initialTrack,
+                        ytMusicHistory = st.ytHistory,
+                        likedTrackIDs = st.likedTracks.map { it.id }.toSet(),
+                        recentlyPlayedSessionIDs = recentlyPlayedSessionIds,
+                        playCountsById = currentPlayCountsMap(),
+                    )
+                }
+                else -> fullList
             }
         }
 
         val idx = nextQueue.indexOfFirst { it.id == initialTrack.id }.coerceAtLeast(0)
+        val shouldBriefFade = exoPlayer.isPlaying && st.currentTrack?.id != initialTrack.id
         _uiState.update {
             it.copy(
                 currentTrack = initialTrack,
@@ -778,9 +1071,15 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 translatedLines = null,
             )
         }
+        syncBackgroundQueueSnapshot()
 
-        autoplayRadioJob?.cancel()
-        loadAndStartTrack(initialTrack, forceRefresh = false)
+        if (shouldBriefFade) {
+            switchTrackWithBriefFade {
+                loadAndStartTrack(initialTrack, forceRefresh = false, smoothFadeIn = true)
+            }
+        } else {
+            loadAndStartTrack(initialTrack, forceRefresh = false, smoothFadeIn = true)
+        }
 
         if (!initialTrack.isSpotifyCatalog && (
                 st.shuffleMode == ShuffleMode.SMART ||
@@ -788,50 +1087,75 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 )
         ) {
             hydrateSmartQueueTail(initialTrack, source)
+        } else {
+            prefetchNextTrack()
         }
     }
 
     private fun hydrateSmartQueueTail(seed: Track, source: QueueSource) {
-        viewModelScope.launch {
+        smartTailJob?.cancel()
+        val expectedQueueGen = queueSessionGen
+        smartTailJob = viewModelScope.launch {
             val radio = ytClient.getNext(seed.id, seed.playlistId)
-            val st = _uiState.value
-            if (st.currentTrack?.id != seed.id) return@launch
+            if (expectedQueueGen != queueSessionGen) return@launch
+            val stSnap = _uiState.value
+            if (stSnap.currentTrack?.id != seed.id) return@launch
             val curated = SmartQueueCurator.curateNextTracks(
                 SmartQueueCurator.CurateContext(
                     seed = seed,
                     radioCandidates = radio,
-                    ytMusicHistory = st.ytHistory,
-                    likedTrackIDs = st.likedTracks.map { it.id }.toSet(),
-                    localRecent = st.history.map { it.track },
+                    ytMusicHistory = stSnap.ytHistory,
+                    likedTrackIDs = stSnap.likedTracks.map { it.id }.toSet(),
+                    localRecent = stSnap.history.map { it.track },
                     recentlyPlayedSessionIDs = recentlyPlayedSessionIds,
+                    playCountsById = currentPlayCountsMap(),
                 ),
                 limit = 24,
             )
-            if (curated.isEmpty()) return@launch
+            if (curated.isEmpty() || expectedQueueGen != queueSessionGen) return@launch
 
-            if (source == QueueSource.SEARCH || originalPlaylistOrder.size <= 1) {
-                _uiState.update {
-                    it.copy(
-                        queue = listOf(seed) + curated,
-                        currentIndex = 0,
-                        smartInjectedTrackIds = curated.map { c -> c.id }.toSet(),
-                    )
+            _uiState.update { cur ->
+                if (cur.currentTrack?.id != seed.id || cur.currentIndex !in cur.queue.indices) {
+                    return@update cur
                 }
-            } else if (st.shuffleMode == ShuffleMode.SMART) {
-                val head = st.queue.take(st.currentIndex + 1)
-                val tail = st.queue.drop(st.currentIndex + 1)
-                val interleaved = SmartQueueCurator.interleaveSmartRecommendations(tail, curated, every = 2)
-                _uiState.update {
-                    it.copy(
-                        queue = head + interleaved.tracks,
-                        smartInjectedTrackIds = interleaved.injectedIDs,
-                    )
+                val head = cur.queue.take(cur.currentIndex + 1)
+                val headIds = head.map { it.id }.toSet()
+                val upcoming = cur.queue.drop(cur.currentIndex + 1)
+                val pinnedManual = upcoming.filter { manualQueueIds.contains(it.id) && !headIds.contains(it.id) }
+                val manualIds = pinnedManual.map { it.id }.toSet()
+                val nonManualTail = upcoming.filterNot { manualIds.contains(it.id) || headIds.contains(it.id) }
+                val cleanCurated = curated.filterNot { headIds.contains(it.id) || manualIds.contains(it.id) }
+                if (cleanCurated.isEmpty()) return@update cur
+
+                when {
+                    source == QueueSource.SEARCH || originalPlaylistOrder.size <= 1 -> {
+                        cur.copy(
+                            queue = head + pinnedManual + cleanCurated,
+                            currentIndex = head.lastIndex,
+                            smartInjectedTrackIds = cleanCurated.map { c -> c.id }.toSet(),
+                        )
+                    }
+                    cur.shuffleMode == ShuffleMode.SMART -> {
+                        val interleaved = SmartQueueCurator.interleaveSmartRecommendations(nonManualTail, cleanCurated, every = 2)
+                        cur.copy(
+                            queue = head + pinnedManual + interleaved.tracks,
+                            currentIndex = head.lastIndex,
+                            smartInjectedTrackIds = interleaved.injectedIDs,
+                        )
+                    }
+                    cur.queue.size <= 2 -> {
+                        val existing = (headIds + manualIds + nonManualTail.map { it.id }).toSet()
+                        val extras = cleanCurated.filterNot { existing.contains(it.id) }
+                        cur.copy(
+                            queue = head + pinnedManual + nonManualTail + extras,
+                            currentIndex = head.lastIndex,
+                        )
+                    }
+                    else -> cur
                 }
-            } else if (st.queue.size <= 2) {
-                val existing = st.queue.map { it.id }.toSet()
-                val extras = curated.filter { !existing.contains(it.id) }
-                _uiState.update { it.copy(queue = it.queue + extras) }
             }
+            syncBackgroundQueueSnapshot()
+            prefetchNextTrack()
         }
     }
 
@@ -841,18 +1165,38 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         forceRefresh: Boolean,
         initialSeekMs: Long? = null,
         fadeInFromCrossfade: Boolean = false,
+        smoothFadeIn: Boolean = false,
         autoPlay: Boolean = true,
     ) {
         val gen = ++playGeneration
+        translationGeneration++
+        AuroraPlayerHolder.cancelBackgroundLoad()
         sponsorSegments = emptyList()
         skippedSegments.clear()
+        lyricsJob?.cancel()
+        lyricsFetchedWithDuration = 0.0
+        switchTransitionJob?.cancel()
+        switchTransitionJob = null
+        volumeFadeJob?.cancel()
+        volumeFadeJob = null
+        crossfadeFadeInJob?.cancel()
+        crossfadeFadeInJob = null
+        fadeGeneration++
+        isVolumeFading = false
+        isFadingOutToPause = false
+
         if (fadeInFromCrossfade && _uiState.value.crossfadeSeconds > 0) {
-            crossfadeFadeInJob?.cancel()
             pendingFadeInOnReady = true
+            pendingSmoothFadeInOnReady = false
             isCrossfadeAttenuated = true
             exoPlayer.volume = 0.15f
+        } else if (smoothFadeIn && autoPlay) {
+            pendingFadeInOnReady = false
+            pendingSmoothFadeInOnReady = true
+            isCrossfadeAttenuated = false
+            exoPlayer.volume = 0f
         } else {
-            resetCrossfadeVolume()
+            resetCrossfadeVolume(restoreVolume = true)
         }
 
         viewModelScope.launch {
@@ -862,7 +1206,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 val matched = spotifyCatalog.resolveToYouTubeTrack(track, ytClient)
                 if (gen != playGeneration) return@launch
                 if (matched == null) {
-                    resetCrossfadeVolume()
+                    resetCrossfadeVolume(restoreVolume = true)
                     _uiState.update {
                         it.copy(
                             isLoadingStream = false,
@@ -873,8 +1217,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     return@launch
                 }
-                // Replace placeholder Spotify ID in active queue & currentTrack with real playable YT track
-                recentlyPlayedSessionIds.add(matched.id)
+                recordSessionPlayed(matched.id)
                 originalPlaylistOrder = originalPlaylistOrder.map { if (it.id == track.id) matched else it }
                 _uiState.update { st ->
                     val updatedQueue = st.queue.map { if (it.id == track.id) matched else it }
@@ -884,6 +1227,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                         durationSeconds = if (matched.durationSeconds > 1.0) matched.durationSeconds else st.durationSeconds,
                     )
                 }
+                syncBackgroundQueueSnapshot()
                 val stNow = _uiState.value
                 if (stNow.shuffleMode == ShuffleMode.SMART || (stNow.autoplayEnabled && stNow.queue.size <= 2)) {
                     hydrateSmartQueueTail(matched, activeQueueSource)
@@ -903,12 +1247,14 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
 
-            // Fetch 3-tier lyrics (LRCLIB strict -> LRCLIB relaxed -> YT Music native) + SponsorBlock in parallel
-            launch {
+            // Fetch 3-tier lyrics (LRCLIB strict -> LRCLIB relaxed -> YT Music timed/plain) + SponsorBlock in parallel
+            lyricsFetchedWithDuration = resolvedTrack.durationSeconds
+            lyricsJob = launch {
                 val fetchedLyrics = lyricsSpotifyService.fetchLyrics(
                     title = resolvedTrack.title,
                     artist = resolvedTrack.artist,
                     durationSeconds = resolvedTrack.durationSeconds,
+                    videoId = resolvedTrack.id,
                     ytNativeFallback = { ytClient.fetchNativeLyrics(resolvedTrack.id) },
                 )
                 val segments = lyricsSpotifyService.fetchSponsorBlock(resolvedTrack.id)
@@ -924,7 +1270,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 val metadata = MediaMetadata.Builder()
                     .setTitle(resolvedTrack.title)
                     .setArtist(resolvedTrack.artist)
-                    .setAlbumTitle(resolvedTrack.album ?: "Aurora Music")
+                    .setAlbumTitle(resolvedTrack.album ?: "Aurora")
                     .setArtworkUri(Uri.parse(resolvedTrack.upgradedArtworkUrl()))
                     .build()
 
@@ -935,7 +1281,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                         .build()
                     exoPlayer.setMediaItem(item)
                     val offlineCodec = if (offlineRecord.localPath.endsWith(".webm", ignoreCase = true)) "OFFLINE OPUS" else "OFFLINE M4A"
-                    _uiState.update { it.copy(streamBadge = "$offlineCodec • AD-FREE") }
+                    _uiState.update { it.copy(streamBadge = offlineCodec) }
                 } else {
                     val stream = ytClient.resolveAudioStream(resolvedTrack.id, _uiState.value.quality, forceRefresh)
                     if (gen != playGeneration) return@launch
@@ -945,13 +1291,21 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                         .setUri(stream.streamUrl)
                         .setMediaMetadata(metadata)
                         .build()
-                    val source = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+                    val source = if (stream.isHls) {
+                        HlsMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+                    } else {
+                        ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+                    }
                     exoPlayer.setMediaSource(source)
+                    val resolvedDur = stream.durationSeconds?.takeIf { it > 0.0 }
                     _uiState.update {
                         it.copy(
                             streamBadge = stream.badge,
-                            durationSeconds = stream.durationSeconds ?: resolvedTrack.durationSeconds,
+                            durationSeconds = resolvedDur ?: resolvedTrack.durationSeconds,
                         )
+                    }
+                    if (resolvedDur != null && resolvedDur > 15.0) {
+                        maybeReresolveLyricsForTrueDuration(resolvedDur)
                     }
                 }
 
@@ -961,11 +1315,19 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = autoPlay
-            } catch (ce: kotlinx.coroutines.CancellationException) {
+                if (autoPlay) {
+                    AuroraPlayerHolder.ensureServiceStarted(getApplication(), allowForegroundFallback = true)
+                }
+                prefetchNextTrack()
+            } catch (ce: CancellationException) {
+                if (currentCoroutineContext().isActive && gen == playGeneration) {
+                    resetCrossfadeVolume(restoreVolume = true)
+                    _uiState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+                }
                 throw ce
             } catch (e: Exception) {
                 if (gen == playGeneration) {
-                    resetCrossfadeVolume()
+                    resetCrossfadeVolume(restoreVolume = true)
                     _uiState.update {
                         it.copy(
                             isLoadingStream = false,
@@ -985,25 +1347,22 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             if (first != null) playTrack(first, _uiState.value.homeShelves.flatMap { it.tracks }, QueueSource.HOME)
             return
         }
-        if (exoPlayer.isPlaying) {
-            resetCrossfadeVolume()
-            exoPlayer.pause()
+        val effectivelyPlaying = (exoPlayer.isPlaying || exoPlayer.playWhenReady) && !isFadingOutToPause
+        if (effectivelyPlaying) {
+            smoothPause()
         } else {
-            if (!pendingFadeInOnReady) {
-                resetCrossfadeVolume()
-            }
             if (exoPlayer.playbackState == Player.STATE_IDLE) {
-                loadAndStartTrack(track, forceRefresh = true)
+                loadAndStartTrack(track, forceRefresh = true, smoothFadeIn = true)
             } else {
-                exoPlayer.play()
+                smoothResume()
             }
         }
     }
 
     fun retryCurrentStream() {
         autoplayRadioJob?.cancel()
-        resetCrossfadeVolume()
-        _uiState.value.currentTrack?.let { loadAndStartTrack(it, forceRefresh = true) }
+        resetCrossfadeVolume(restoreVolume = true)
+        _uiState.value.currentTrack?.let { loadAndStartTrack(it, forceRefresh = true, smoothFadeIn = true) }
     }
 
     fun beginSeek(previewSeconds: Double) {
@@ -1020,14 +1379,25 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun commitSeek(targetSeconds: Double) {
-        resetCrossfadeVolume()
+        AuroraPlayerHolder.cancelBackgroundLoad()
+        volumeFadeJob?.cancel()
+        volumeFadeJob = null
+        switchTransitionJob?.cancel()
+        switchTransitionJob = null
+        crossfadeFadeInJob?.cancel()
+        crossfadeFadeInJob = null
+        fadeGeneration++
+        isVolumeFading = false
+        isFadingOutToPause = false
         val dur = _uiState.value.durationSeconds.coerceAtLeast(1.0)
         val clamped = targetSeconds.coerceIn(0.0, (dur - 0.25).coerceAtLeast(0.0))
         val shouldResume = seekResumePlaying || _uiState.value.isPlaying || exoPlayer.playWhenReady
+        resetCrossfadeVolume(restoreVolume = shouldResume)
         seekResumePlaying = false
         _uiState.update { it.copy(isSeeking = false, currentTimeSeconds = clamped) }
         exoPlayer.seekTo((clamped * 1000.0).toLong())
         if (shouldResume) {
+            if (exoPlayer.volume < 0.99f) exoPlayer.volume = 1.0f
             exoPlayer.playWhenReady = true
             if (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_BUFFERING) {
                 exoPlayer.play()
@@ -1037,7 +1407,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelSeek() {
-        resetCrossfadeVolume()
+        resetCrossfadeVolume(restoreVolume = false)
         seekResumePlaying = false
         _uiState.update { it.copy(isSeeking = false) }
     }
@@ -1048,7 +1418,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun seekAndPlay(targetSeconds: Double) {
         val track = _uiState.value.currentTrack ?: return
-        resetCrossfadeVolume()
+        AuroraPlayerHolder.cancelBackgroundLoad()
+        resetCrossfadeVolume(restoreVolume = true)
         val dur = _uiState.value.durationSeconds.coerceAtLeast(1.0)
         val clamped = targetSeconds.coerceIn(0.0, (dur - 0.25).coerceAtLeast(0.0))
         val targetMs = (clamped * 1000.0).toLong()
@@ -1069,51 +1440,87 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         if (st.queue.isEmpty()) return
         if (!fromAutoAdvance) {
             autoplayRadioJob?.cancel()
-            resetCrossfadeVolume()
+            smartTailJob?.cancel()
         }
         var nextIdx = st.currentIndex + 1
-        if (nextIdx >= st.queue.size) {
+        var activeQueue = st.queue
+        var activeSmartIds = st.smartInjectedTrackIds
+
+        if (nextIdx >= activeQueue.size) {
             if (st.repeatMode == RepeatMode.ALL) {
+                // Reshuffle cleanly on RepeatMode.ALL wrap when Shuffle is enabled!
+                val basePool = originalPlaylistOrder.ifEmpty { activeQueue }.distinctBy { it.id }
+                if (basePool.size > 1 && st.shuffleMode != ShuffleMode.OFF) {
+                    val freshPool = basePool.filter { it.id != st.currentTrack?.id }
+                    val wrapSeed = freshPool.randomOrNull(Random.Default) ?: basePool.first()
+                    activeQueue = if (st.shuffleMode == ShuffleMode.STANDARD) {
+                        SmartQueueCurator.fisherYatesShuffleWithArtistSpacing(basePool, wrapSeed)
+                    } else {
+                        SmartQueueCurator.smartShuffleQueue(
+                            tracks = basePool,
+                            currentTrack = wrapSeed,
+                            ytMusicHistory = st.ytHistory,
+                            likedTrackIDs = st.likedTracks.map { it.id }.toSet(),
+                            recentlyPlayedSessionIDs = recentlyPlayedSessionIds,
+                            playCountsById = currentPlayCountsMap(),
+                        )
+                    }
+                    activeSmartIds = emptySet()
+                }
                 nextIdx = 0
+            } else if (st.autoplayEnabled && st.currentTrack != null) {
+                // Handles BOTH auto-advance end-of-queue AND manual Next on 1-track queue / end-of-queue!
+                continueWithAutoplayRadio(st.currentTrack)
+                return
             } else if (!fromAutoAdvance) {
-                nextIdx = 0
-            } else if (st.autoplayEnabled) {
-                val seed = st.currentTrack
-                if (seed != null) {
-                    continueWithAutoplayRadio(seed)
+                if (activeQueue.size > 1) {
+                    nextIdx = 0
+                } else {
+                    commitSeek(0.0)
                     return
                 }
-                resetCrossfadeVolume()
-                exoPlayer.playWhenReady = false
-                exoPlayer.pause()
-                return
             } else {
-                resetCrossfadeVolume()
-                exoPlayer.playWhenReady = false
-                exoPlayer.pause()
+                smoothPause()
                 return
             }
         }
-        val target = st.queue[nextIdx]
+
+        val target = activeQueue[nextIdx]
+        manualQueueIds.remove(target.id)
+        recordSessionPlayed(target.id)
         _uiState.update {
             it.copy(
                 currentTrack = target,
+                queue = activeQueue,
                 currentIndex = nextIdx,
+                smartInjectedTrackIds = activeSmartIds,
                 currentTimeSeconds = 0.0,
                 durationSeconds = target.durationSeconds,
                 translateLang = LyricsTranslateLang.OFF,
                 translatedLines = null,
             )
         }
-        loadAndStartTrack(
-            track = target,
-            forceRefresh = false,
-            fadeInFromCrossfade = fromAutoAdvance && st.crossfadeSeconds > 0,
-        )
+        syncBackgroundQueueSnapshot()
+
+        val doLoad = {
+            loadAndStartTrack(
+                track = target,
+                forceRefresh = false,
+                fadeInFromCrossfade = fromAutoAdvance && st.crossfadeSeconds > 0,
+                smoothFadeIn = !fromAutoAdvance,
+            )
+        }
+        if (!fromAutoAdvance) {
+            switchTrackWithBriefFade(doLoad)
+        } else {
+            doLoad()
+        }
     }
 
     private fun continueWithAutoplayRadio(seed: Track) {
         val expectedGen = playGeneration
+        queueSessionGen++
+        smartTailJob?.cancel()
         autoplayRadioJob?.cancel()
         autoplayRadioJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingStream = true) }
@@ -1121,10 +1528,9 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             if (expectedGen != playGeneration) return@launch
             val st = _uiState.value
             if (!st.autoplayEnabled || st.currentTrack?.id != seed.id) {
-                resetCrossfadeVolume()
+                resetCrossfadeVolume(restoreVolume = false)
                 if (!st.autoplayEnabled) {
-                    exoPlayer.playWhenReady = false
-                    exoPlayer.pause()
+                    smoothPause()
                 }
                 _uiState.update { it.copy(isLoadingStream = false) }
                 return@launch
@@ -1138,51 +1544,79 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                     likedTrackIDs = st.likedTracks.map { it.id }.toSet(),
                     localRecent = st.history.map { it.track },
                     recentlyPlayedSessionIDs = recentlyPlayedSessionIds,
+                    playCountsById = currentPlayCountsMap(),
                 ),
                 limit = 20,
             ).filterNot { existingIds.contains(it.id) }
 
             if (curated.isEmpty()) {
-                resetCrossfadeVolume()
-                exoPlayer.playWhenReady = false
-                exoPlayer.pause()
+                smoothPause()
                 _uiState.update { it.copy(isLoadingStream = false, isPlaying = false) }
                 return@launch
             }
 
-            val nextIdx = st.queue.size
             val nextTarget = curated.first()
-            _uiState.update {
-                it.copy(
+            recordSessionPlayed(nextTarget.id)
+            _uiState.update { cur ->
+                val nextIdx = cur.queue.size
+                cur.copy(
                     currentTrack = nextTarget,
-                    queue = it.queue + curated,
+                    queue = cur.queue + curated,
                     currentIndex = nextIdx,
-                    smartInjectedTrackIds = it.smartInjectedTrackIds + curated.map { c -> c.id },
+                    smartInjectedTrackIds = cur.smartInjectedTrackIds + curated.map { c -> c.id },
                     currentTimeSeconds = 0.0,
                     durationSeconds = nextTarget.durationSeconds,
                     translateLang = LyricsTranslateLang.OFF,
                     translatedLines = null,
                 )
             }
+            syncBackgroundQueueSnapshot()
             loadAndStartTrack(
                 track = nextTarget,
                 forceRefresh = false,
                 fadeInFromCrossfade = st.crossfadeSeconds > 0,
+                smoothFadeIn = st.crossfadeSeconds <= 0,
             )
         }
     }
 
     fun previousTrack() {
         autoplayRadioJob?.cancel()
-        resetCrossfadeVolume()
-        if (_uiState.value.currentTimeSeconds > 3.5) {
+        // Check LIVE exoPlayer.currentPosition instead of stale ticker state!
+        if (exoPlayer.currentPosition > 3_500L) {
             commitSeek(0.0)
             return
         }
         val st = _uiState.value
         if (st.queue.isEmpty()) return
-        val prevIdx = if (st.currentIndex > 0) st.currentIndex - 1 else (st.queue.size - 1)
+        if (st.currentIndex <= 0) {
+            if (st.repeatMode == RepeatMode.ALL && st.queue.size > 1) {
+                val wrapIdx = st.queue.lastIndex
+                val target = st.queue[wrapIdx]
+                recordSessionPlayed(target.id)
+                _uiState.update {
+                    it.copy(
+                        currentTrack = target,
+                        currentIndex = wrapIdx,
+                        currentTimeSeconds = 0.0,
+                        durationSeconds = target.durationSeconds,
+                        translateLang = LyricsTranslateLang.OFF,
+                        translatedLines = null,
+                    )
+                }
+                syncBackgroundQueueSnapshot()
+                switchTrackWithBriefFade {
+                    loadAndStartTrack(target, forceRefresh = false, smoothFadeIn = true)
+                }
+            } else {
+                // On index 0 with RepeatMode.OFF/ONE: restart current track cleanly at 0:00!
+                commitSeek(0.0)
+            }
+            return
+        }
+        val prevIdx = st.currentIndex - 1
         val target = st.queue[prevIdx]
+        recordSessionPlayed(target.id)
         _uiState.update {
             it.copy(
                 currentTrack = target,
@@ -1193,14 +1627,18 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 translatedLines = null,
             )
         }
-        loadAndStartTrack(target, forceRefresh = false)
+        syncBackgroundQueueSnapshot()
+        switchTrackWithBriefFade {
+            loadAndStartTrack(target, forceRefresh = false, smoothFadeIn = true)
+        }
     }
 
     fun jumpToQueueIndex(index: Int) {
         autoplayRadioJob?.cancel()
-        resetCrossfadeVolume()
         val st = _uiState.value
         val target = st.queue.getOrNull(index) ?: return
+        manualQueueIds.remove(target.id)
+        recordSessionPlayed(target.id)
         _uiState.update {
             it.copy(
                 currentTrack = target,
@@ -1211,7 +1649,10 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 translatedLines = null,
             )
         }
-        loadAndStartTrack(target, forceRefresh = false)
+        syncBackgroundQueueSnapshot()
+        switchTrackWithBriefFade {
+            loadAndStartTrack(target, forceRefresh = false, smoothFadeIn = true)
+        }
     }
 
     fun showActionToast(message: String) {
@@ -1242,6 +1683,8 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cycleShuffleMode() {
+        smartTailJob?.cancel()
+        queueSessionGen++
         val st = _uiState.value
         val next = when (st.shuffleMode) {
             ShuffleMode.OFF -> ShuffleMode.STANDARD
@@ -1251,69 +1694,129 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         val toastText = when (next) {
             ShuffleMode.OFF -> "Urut Asli"
             ShuffleMode.STANDARD -> "Acak Aktif"
-            ShuffleMode.SMART -> "Acak Pintar ✨ Aktif"
+            ShuffleMode.SMART -> "Acak Pintar Aktif"
         }
+        persisted = persisted.copy(shuffleMode = next)
+        store.save(persisted)
         showShuffleToast(toastText)
+
         val current = st.currentTrack
-        if (current == null || originalPlaylistOrder.isEmpty()) {
+        if (current == null || (originalPlaylistOrder.isEmpty() && st.queue.isEmpty())) {
             _uiState.update { it.copy(shuffleMode = next) }
             return
         }
 
+        val playedHistory = if (st.currentIndex in st.queue.indices) {
+            st.queue.take(st.currentIndex + 1)
+        } else {
+            listOf(current)
+        }
+        val historyIds = playedHistory.map { it.id }.toSet()
+        val upcomingManual = if (st.currentIndex in st.queue.indices) {
+            st.queue.drop(st.currentIndex + 1).filter { manualQueueIds.contains(it.id) && !historyIds.contains(it.id) }
+        } else {
+            emptyList()
+        }
+        val manualIds = upcomingManual.map { it.id }.toSet()
+        val basePool = originalPlaylistOrder.ifEmpty { st.queue.filterNot { st.smartInjectedTrackIds.contains(it.id) } }
+
         when (next) {
             ShuffleMode.OFF -> {
-                val restored = originalPlaylistOrder
+                val restored = if (basePool.any { it.id == current.id }) {
+                    basePool
+                } else {
+                    // Keep active injected/autoplay track at a valid index so queue[currentIndex].id == current.id ALWAYS holds!
+                    listOf(current) + basePool.filterNot { it.id == current.id }
+                }
                 val idx = restored.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+                val head = restored.take(idx + 1)
+                val headIds = head.map { it.id }.toSet()
+                val safeManual = upcomingManual.filterNot { headIds.contains(it.id) }
+                val safeManualIds = safeManual.map { it.id }.toSet()
+                val tail = restored.drop(idx + 1).filterNot { safeManualIds.contains(it.id) || headIds.contains(it.id) }
+                val finalQueue = head + safeManual + tail
                 _uiState.update {
-                    it.copy(shuffleMode = next, queue = restored, currentIndex = idx, smartInjectedTrackIds = emptySet())
+                    it.copy(
+                        shuffleMode = next,
+                        queue = finalQueue,
+                        currentIndex = idx,
+                        smartInjectedTrackIds = emptySet(),
+                    )
                 }
             }
             ShuffleMode.STANDARD -> {
-                if (activeQueueSource == QueueSource.SEARCH) {
-                    _uiState.update { it.copy(shuffleMode = next) }
+                if (activeQueueSource == QueueSource.SEARCH && basePool.size <= 1) {
+                    _uiState.update { it.copy(shuffleMode = next, smartInjectedTrackIds = emptySet()) }
                     hydrateSmartQueueTail(current, QueueSource.SEARCH)
                 } else {
-                    val shuffled = SmartQueueCurator.smartShuffleQueue(
-                        originalPlaylistOrder, current, st.ytHistory,
-                        st.likedTracks.map { it.id }.toSet(), recentlyPlayedSessionIds,
-                    )
+                    val unplayed = basePool.filter { !historyIds.contains(it.id) && !manualIds.contains(it.id) }
+                    val shuffledTail = SmartQueueCurator.fisherYatesShuffleWithArtistSpacing(
+                        listOf(current) + unplayed,
+                        current,
+                    ).drop(1)
+                    val combined = playedHistory + upcomingManual + shuffledTail
                     _uiState.update {
-                        it.copy(shuffleMode = next, queue = shuffled, currentIndex = 0, smartInjectedTrackIds = emptySet())
+                        it.copy(
+                            shuffleMode = next,
+                            queue = combined,
+                            currentIndex = playedHistory.lastIndex.coerceAtLeast(0),
+                            smartInjectedTrackIds = emptySet(),
+                        )
                     }
                 }
             }
             ShuffleMode.SMART -> {
-                val shuffled = SmartQueueCurator.smartShuffleQueue(
-                    originalPlaylistOrder, current, st.ytHistory,
-                    st.likedTracks.map { it.id }.toSet(), recentlyPlayedSessionIds,
-                )
-                _uiState.update { it.copy(shuffleMode = next, queue = shuffled, currentIndex = 0) }
+                val unplayed = basePool.filter { !historyIds.contains(it.id) && !manualIds.contains(it.id) }
+                val smartTail = SmartQueueCurator.smartShuffleQueue(
+                    tracks = listOf(current) + unplayed,
+                    currentTrack = current,
+                    ytMusicHistory = st.ytHistory,
+                    likedTrackIDs = st.likedTracks.map { it.id }.toSet(),
+                    recentlyPlayedSessionIDs = recentlyPlayedSessionIds,
+                    playCountsById = currentPlayCountsMap(),
+                ).drop(1)
+                val combined = playedHistory + upcomingManual + smartTail
+                _uiState.update {
+                    it.copy(
+                        shuffleMode = next,
+                        queue = combined,
+                        currentIndex = playedHistory.lastIndex.coerceAtLeast(0),
+                    )
+                }
                 hydrateSmartQueueTail(current, activeQueueSource)
             }
         }
+        syncBackgroundQueueSnapshot()
+        prefetchNextTrack()
     }
 
     fun cycleRepeatMode() {
-        _uiState.update {
-            val next = when (it.repeatMode) {
-                RepeatMode.OFF -> RepeatMode.ALL
-                RepeatMode.ALL -> RepeatMode.ONE
-                RepeatMode.ONE -> RepeatMode.OFF
-            }
-            it.copy(repeatMode = next)
+        val next = when (_uiState.value.repeatMode) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
         }
+        persisted = persisted.copy(repeatMode = next)
+        store.save(persisted)
+        _uiState.update { it.copy(repeatMode = next) }
+        syncBackgroundQueueSnapshot()
+        prefetchNextTrack()
     }
 
     fun setLyricsTranslation(lang: LyricsTranslateLang) {
+        val expectedTrGen = ++translationGeneration
         if (lang == LyricsTranslateLang.OFF) {
             _uiState.update { it.copy(translateLang = lang, translatedLines = null, isTranslatingLyrics = false) }
             return
         }
+        val expectedGen = playGeneration
         val lines = _uiState.value.lyrics?.lines?.map { it.text } ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(translateLang = lang, isTranslatingLyrics = true) }
             val translated = lyricsSpotifyService.translateLyrics(lines, lang)
-            _uiState.update { it.copy(translatedLines = translated, isTranslatingLyrics = false) }
+            if (expectedGen == playGeneration && expectedTrGen == translationGeneration) {
+                _uiState.update { it.copy(translatedLines = translated, isTranslatingLyrics = false) }
+            }
         }
     }
 
@@ -1546,6 +2049,27 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(autoplayEnabled = enabled) }
     }
 
+    fun updateMixAudioInBackground(enabled: Boolean) {
+        persisted = persisted.copy(mixAudioInBackground = enabled)
+        store.save(persisted)
+        _uiState.update { it.copy(mixAudioInBackground = enabled) }
+        AuroraPlayerHolder.updateAudioFocusPolicy(enabled)
+    }
+
+    fun togglePinPlaylist(playlistId: String) {
+        val current = persisted.pinnedPlaylistIds
+        val isPinned = current.contains(playlistId)
+        val updated = if (isPinned) {
+            current.filterNot { it == playlistId }
+        } else {
+            listOf(playlistId) + current
+        }
+        persisted = persisted.copy(pinnedPlaylistIds = updated)
+        store.save(persisted)
+        _uiState.update { it.copy(pinnedPlaylistIds = updated.toSet()) }
+        showActionToast(if (isPinned) "Sematkan dilepas" else "Playlist disematkan")
+    }
+
     fun setLyricsTimingOffset(offsetSeconds: Float) {
         val clamped = offsetSeconds.coerceIn(-2.0f, 2.0f)
         persisted = persisted.copy(lyricsTimingOffsetSeconds = clamped)
@@ -1560,10 +2084,16 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             showActionToast("Memutar \"${track.title}\"")
             return
         }
-        val mutable = st.queue.toMutableList()
-        val insertAt = (st.currentIndex + 1).coerceIn(0, mutable.size)
-        mutable.add(insertAt, track)
-        _uiState.update { it.copy(queue = mutable) }
+        manualQueueIds.add(track.id)
+        _uiState.update { cur ->
+            val current = cur.currentTrack
+            val idx = cur.currentIndex.coerceIn(0, (cur.queue.size - 1).coerceAtLeast(0))
+            val head = if (cur.queue.isEmpty() && current != null) listOf(current) else cur.queue.take(idx + 1)
+            val tailDedup = if (cur.queue.isEmpty()) emptyList() else cur.queue.drop(idx + 1).filterNot { it.id == track.id }
+            cur.copy(queue = head + listOf(track) + tailDedup, currentIndex = head.lastIndex.coerceAtLeast(0))
+        }
+        syncBackgroundQueueSnapshot()
+        prefetchNextTrack()
         showActionToast("Putar Berikutnya: ${track.title}")
     }
 
@@ -1573,15 +2103,108 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             playTrack(track, listOf(track), QueueSource.HOME)
             return
         }
-        _uiState.update { it.copy(queue = it.queue + track) }
+        manualQueueIds.add(track.id)
+        _uiState.update { cur ->
+            val current = cur.currentTrack
+            val idx = cur.currentIndex.coerceIn(0, (cur.queue.size - 1).coerceAtLeast(0))
+            val head = if (cur.queue.isEmpty() && current != null) listOf(current) else cur.queue.take(idx + 1)
+            val tailDedup = if (cur.queue.isEmpty()) emptyList() else cur.queue.drop(idx + 1).filterNot { it.id == track.id }
+            cur.copy(queue = head + tailDedup + track, currentIndex = head.lastIndex.coerceAtLeast(0))
+        }
+        syncBackgroundQueueSnapshot()
+        prefetchNextTrack()
         showActionToast("Ditambahkan ke antrean")
     }
 
+    fun removeFromQueueAt(index: Int) {
+        val st = _uiState.value
+        if (index !in st.queue.indices || index == st.currentIndex) return
+        val removed = st.queue[index]
+        manualQueueIds.remove(removed.id)
+        _uiState.update { cur ->
+            if (index !in cur.queue.indices || index == cur.currentIndex) return@update cur
+            val nextQueue = cur.queue.toMutableList().apply { removeAt(index) }.toList()
+            val nextIdx = if (index < cur.currentIndex) cur.currentIndex - 1 else cur.currentIndex
+            cur.copy(
+                queue = nextQueue,
+                currentIndex = nextIdx,
+                smartInjectedTrackIds = cur.smartInjectedTrackIds - removed.id,
+            )
+        }
+        syncBackgroundQueueSnapshot()
+        prefetchNextTrack()
+    }
+
+    fun clearUpNext() {
+        queueSessionGen++
+        smartTailJob?.cancel()
+        autoplayRadioJob?.cancel()
+        prefetchJob?.cancel()
+        manualQueueIds.clear()
+        _uiState.update { cur ->
+            if (cur.currentIndex !in cur.queue.indices) return@update cur
+            val kept = cur.queue.take(cur.currentIndex + 1)
+            val keptIds = kept.map { it.id }.toSet()
+            cur.copy(
+                queue = kept,
+                smartInjectedTrackIds = cur.smartInjectedTrackIds.intersect(keptIds),
+            )
+        }
+        syncBackgroundQueueSnapshot()
+        showActionToast("Antrean berikutnya dibersihkan")
+    }
+
     fun playShuffled(tracks: List<Track>, source: QueueSource = QueueSource.LIBRARY) {
-        if (tracks.isEmpty()) return
-        val shuffled = tracks.shuffled()
-        _uiState.update { it.copy(shuffleMode = ShuffleMode.STANDARD) }
-        playTrack(shuffled.first(), shuffled, source)
+        val uniqueTracks = tracks.distinctBy { it.id }
+        if (uniqueTracks.isEmpty()) return
+        activeQueueSource = source
+        queueSessionGen++
+        translationGeneration++
+        originalPlaylistOrder = uniqueTracks
+        manualQueueIds.clear()
+        smartTailJob?.cancel()
+        autoplayRadioJob?.cancel()
+
+        val freshPool = uniqueTracks.filterNot { recentlyPlayedSessionIds.contains(it.id) }
+        val chosenRaw = (if (freshPool.isNotEmpty()) freshPool else uniqueTracks).random(Random.Default)
+        val seed = if (chosenRaw.isSpotifyCatalog) {
+            spotifyCatalog.getCachedResolvedTrack(chosenRaw) ?: chosenRaw
+        } else {
+            chosenRaw
+        }
+        val mapped = uniqueTracks.map { if (it.id == chosenRaw.id) seed else it }
+        originalPlaylistOrder = mapped
+        // Single unbiased Fisher-Yates shuffle with artist de-clustering (NEVER double-shuffle!)
+        val shuffledQueue = SmartQueueCurator.fisherYatesShuffleWithArtistSpacing(mapped, seed)
+
+        recordSessionPlayed(seed.id)
+        persisted = persisted.copy(shuffleMode = ShuffleMode.STANDARD)
+        store.save(persisted)
+
+        val shouldBriefFade = exoPlayer.isPlaying
+        _uiState.update {
+            it.copy(
+                shuffleMode = ShuffleMode.STANDARD,
+                currentTrack = seed,
+                queue = shuffledQueue,
+                currentIndex = 0,
+                smartInjectedTrackIds = emptySet(),
+                currentTimeSeconds = 0.0,
+                durationSeconds = seed.durationSeconds,
+                playbackError = null,
+                translateLang = LyricsTranslateLang.OFF,
+                translatedLines = null,
+            )
+        }
+        syncBackgroundQueueSnapshot()
+
+        if (shouldBriefFade) {
+            switchTrackWithBriefFade {
+                loadAndStartTrack(seed, forceRefresh = false, smoothFadeIn = true)
+            }
+        } else {
+            loadAndStartTrack(seed, forceRefresh = false, smoothFadeIn = true)
+        }
     }
 
     fun openPlaylistPicker(track: Track) {
@@ -1733,6 +2356,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         persisted = persisted.copy(quality = q)
         store.save(persisted)
         _uiState.update { it.copy(quality = q) }
+        syncBackgroundQueueSnapshot()
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -1749,9 +2373,9 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                 rem--
                 _uiState.update { it.copy(sleepTimerRemainingSeconds = rem) }
             }
-            resetCrossfadeVolume()
-            exoPlayer.pause()
-            _uiState.update { it.copy(sleepTimerRemainingSeconds = null, isPlaying = false) }
+            smoothPause {
+                _uiState.update { it.copy(sleepTimerRemainingSeconds = null, isPlaying = false) }
+            }
         }
     }
 
@@ -1799,8 +2423,10 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         val next = persisted.localPlaylists.filter { it.id != id }
         val nextDeleted = (persisted.deletedPlaylistIds + id).distinct().takeLast(80)
         val nextRemoved = persisted.removedPlaylistTracks - id
+        val nextPinned = persisted.pinnedPlaylistIds.filterNot { it == id }
         persisted = persisted.copy(
             localPlaylists = next,
+            pinnedPlaylistIds = nextPinned,
             deletedPlaylistIds = nextDeleted,
             removedPlaylistTracks = nextRemoved,
         )
@@ -1808,6 +2434,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { st ->
             st.copy(
                 localPlaylists = next,
+                pinnedPlaylistIds = nextPinned.toSet(),
                 selectedLocalPlaylist = if (st.selectedLocalPlaylist?.id == id) null else st.selectedLocalPlaylist,
             )
         }
@@ -2078,6 +2705,13 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             )
             val remoteTrack = payload.track
             if (remoteTrack != null && remoteTrack.id != _uiState.value.currentTrack?.id) {
+                queueSessionGen++
+                translationGeneration++
+                smartTailJob?.cancel()
+                autoplayRadioJob?.cancel()
+                manualQueueIds.clear()
+                originalPlaylistOrder = listOf(remoteTrack)
+                recordSessionPlayed(remoteTrack.id)
                 listenSyncNudgeMultiplier = 1.0f
                 applyPlaybackSpeedAndPitch()
                 val seekMs = (predictedTarget * 1000.0).toLong().coerceAtLeast(0L)
@@ -2086,6 +2720,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                         currentTrack = remoteTrack,
                         queue = listOf(remoteTrack),
                         currentIndex = 0,
+                        smartInjectedTrackIds = emptySet(),
                         currentTimeSeconds = predictedTarget,
                         durationSeconds = remoteTrack.durationSeconds,
                         playbackError = null,
@@ -2093,6 +2728,7 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
                         translatedLines = null,
                     )
                 }
+                syncBackgroundQueueSnapshot()
                 loadAndStartTrack(
                     track = remoteTrack,
                     forceRefresh = false,
@@ -2103,12 +2739,9 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             if (payload.isPlaying && !exoPlayer.isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
-                exoPlayer.playWhenReady = true
-                exoPlayer.play()
+                smoothResume()
             } else if (!payload.isPlaying && exoPlayer.isPlaying) {
-                resetCrossfadeVolume()
-                exoPlayer.playWhenReady = false
-                exoPlayer.pause()
+                smoothPause()
             }
 
             val localSec = (exoPlayer.currentPosition / 1000.0).coerceAtLeast(0.0)
@@ -2221,11 +2854,22 @@ class AuroraViewModel(application: Application) : AndroidViewModel(application) 
         AuroraDynamicIslandBridge.onTogglePlay = null
         AuroraDynamicIslandBridge.onNext = null
         AuroraDynamicIslandBridge.onPrevious = null
+        AuroraPlayerHolder.isViewModelAttached = false
+        AuroraPlayerHolder.onSkipNext = null
+        AuroraPlayerHolder.onSkipPrevious = null
+        AuroraPlayerHolder.onSmoothPause = null
+        AuroraPlayerHolder.onSmoothResume = null
+        syncBackgroundQueueSnapshot()
         playerListener?.let { exoPlayer.removeListener(it) }
         playerListener = null
         autoplayRadioJob?.cancel()
+        smartTailJob?.cancel()
+        prefetchJob?.cancel()
+        lyricsJob?.cancel()
+        volumeFadeJob?.cancel()
+        switchTransitionJob?.cancel()
         batchDownloadJob?.cancel()
-        resetCrossfadeVolume()
+        resetCrossfadeVolume(restoreVolume = !exoPlayer.isPlaying)
         listenSyncNudgeMultiplier = 1.0f
         applyPlaybackSpeedAndPitch()
         listenTogether.leaveRoom()

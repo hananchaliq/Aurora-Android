@@ -44,7 +44,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -56,6 +55,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Equalizer
@@ -87,14 +87,15 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -108,6 +109,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -128,6 +130,7 @@ import com.aurora.music.data.GuitarChordService
 import com.aurora.music.data.LrcParser
 import com.aurora.music.model.AudioEQPreset
 import com.aurora.music.model.AudioToneFilterMode
+import com.aurora.music.model.LyricLine
 import com.aurora.music.model.LyricsTranslateLang
 import com.aurora.music.model.RepeatMode
 import com.aurora.music.model.ShuffleMode
@@ -138,9 +141,10 @@ import com.aurora.music.player.AuroraViewModel
 import com.aurora.music.ui.components.AuroraPlayingBars
 import com.aurora.music.ui.components.GuitarFretboardDiagram
 import com.aurora.music.ui.theme.AuroraColors
+import com.aurora.music.ui.theme.TabularTextStyle
 import com.aurora.music.ui.theme.auroraTactileClickable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -295,7 +299,7 @@ fun FullPlayerScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // 1. Exact iOS Top Bar (44dp glass circle ↓ | Codec+Speed glass pill | 44dp glass circle •••)
+            // 1. Clean Top Bar (44dp glass circle ↓ | optional active-FX indicator | 44dp glass circle •••)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -307,31 +311,33 @@ fun FullPlayerScreen(
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Tutup pemutar", tint = Color.White, modifier = Modifier.size(24.dp))
                 }
 
-                // Clean Brand Pill: "Aurora Music" (replaces technical HLS AAC / OPUS jargon!)
-                Row(
-                    modifier = Modifier
-                        .auroraTactileClickable(pressedScale = 0.94f, onClick = onOpenAudioFX)
-                        .clip(CircleShape)
-                        .background(Color(0x6612141B))
-                        .border(0.85.dp, Color(0x2AFFFFFF), CircleShape)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Box(
+                if (hasActiveFx) {
+                    Row(
                         modifier = Modifier
-                            .size(6.dp)
+                            .auroraTactileClickable(pressedScale = 0.94f, onClick = onOpenAudioFX)
                             .clip(CircleShape)
-                            .background(if (hasActiveFx) AuroraColors.Mint else AuroraColors.Cyan),
-                    )
-                    Text(
-                        text = "Aurora Music",
-                        color = Color.White.copy(alpha = 0.96f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp,
-                        maxLines = 1,
-                    )
+                            .background(Color(0x6612141B))
+                            .border(0.75.dp, Color(0x22FFFFFF), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(AuroraColors.Mint),
+                        )
+                        Text(
+                            text = "Efek Aktif",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
                 }
 
                 Box {
@@ -638,7 +644,6 @@ fun FullPlayerScreen(
                         state = state,
                         track = track,
                         vm = vm,
-                        onOpenPoster = { onOpenPoster(track) },
                     )
 
                     else -> GuitarChordStage(
@@ -886,31 +891,24 @@ fun FullPlayerScreen(
                     }
                 }
 
-                // Clean 6-Action Beginner-Friendly Indonesian Utility Capsule
+                // Clean 5-Action Deduplicated Utility Capsule (Lirik lives in the top switcher -> crisp 11.5sp labels!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(60.dp)
-                        .clip(RoundedCornerShape(30.dp))
+                        .height(62.dp)
+                        .clip(RoundedCornerShape(31.dp))
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color(0x6E161820), Color(0x88101218)),
                             ),
                         )
-                        .border(0.85.dp, Color(0x28FFFFFF), RoundedCornerShape(30.dp))
-                        .padding(horizontal = 6.dp),
+                        .border(0.8.dp, Color(0x24FFFFFF), RoundedCornerShape(31.dp))
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     UtilityBarIcon(
-                        icon = Icons.Rounded.Lyrics,
-                        label = "Lirik",
-                        tint = if (mode == 1) AuroraColors.Cyan else Color.White.copy(alpha = 0.88f),
-                        onClick = { mode = if (mode == 1) 0 else 1 },
-                        modifier = Modifier.weight(1f),
-                    )
-                    UtilityBarIcon(
                         icon = Icons.Rounded.AutoAwesomeMotion,
-                        label = "Poster 3D",
+                        label = "Poster",
                         tint = Color.White.copy(alpha = 0.88f),
                         onClick = { onOpenPoster(track) },
                         modifier = Modifier.weight(1f),
@@ -924,7 +922,7 @@ fun FullPlayerScreen(
                     )
                     UtilityBarIcon(
                         icon = Icons.Rounded.Tune,
-                        label = "Efek Suara",
+                        label = "Efek",
                         tint = if (hasActiveFx) AuroraColors.Cyan else Color.White.copy(alpha = 0.88f),
                         onClick = onOpenAudioFX,
                         modifier = Modifier.weight(1f),
@@ -932,7 +930,7 @@ fun FullPlayerScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp)
+                            .height(54.dp)
                             .auroraTactileClickable(pressedScale = 0.88f) {
                                 if (isOffline) vm.removeOffline(track.id) else vm.downloadOffline(track)
                             },
@@ -946,14 +944,14 @@ fun FullPlayerScreen(
                                 imageVector = if (isOffline) Icons.Rounded.CheckCircle else Icons.Rounded.ArrowCircleDown,
                                 contentDescription = "Offline",
                                 tint = if (isOffline) AuroraColors.Mint else Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(3.dp))
                         Text(
                             text = "Offline",
-                            color = if (isOffline) AuroraColors.Mint else Color.White.copy(alpha = 0.76f),
-                            fontSize = 9.sp,
+                            color = if (isOffline) AuroraColors.Mint else Color.White.copy(alpha = 0.80f),
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -971,8 +969,9 @@ fun FullPlayerScreen(
         }
     }
 
-    // Queue Modal Sheet (Exact Match to iOS `QueueSheetView`)
+    // Queue Modal Sheet with remove & clear-up-next controls
     if (showQueueSheet) {
+        val hasUpNext = state.currentIndex in 0 until (state.queue.size - 1)
         ModalBottomSheet(
             onDismissRequest = { showQueueSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
@@ -1000,8 +999,26 @@ fun FullPlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Antrean Putar", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text("${state.queue.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.5.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Antrean Putar", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "${state.queue.size} lagu",
+                            color = AuroraColors.TextSecondary,
+                            fontSize = 13.sp,
+                            style = TabularTextStyle,
+                        )
+                    }
+                    if (hasUpNext) {
+                        Box(
+                            modifier = Modifier
+                                .auroraTactileClickable(pressedScale = 0.93f) { vm.clearUpNext() }
+                                .clip(CircleShape)
+                                .background(AuroraColors.Elevated)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text("Bersihkan", color = AuroraColors.Rose, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
 
                 LazyColumn(
@@ -1017,7 +1034,7 @@ fun FullPlayerScreen(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (isCur) Color(0x22FFFFFF) else AuroraColors.Elevated.copy(alpha = 0.55f))
                                 .clickable { vm.jumpToQueueIndex(idx) }
-                                .padding(10.dp),
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -1037,22 +1054,42 @@ fun FullPlayerScreen(
                                     }
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Text(
                                         qTrack.title,
                                         color = if (isCur) AuroraColors.Cyan else Color.White,
                                         fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp,
+                                        fontSize = 14.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
                                     if (isSmart) {
-                                        Text("✨ Smart", color = AuroraColors.Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = "Rekomendasi pintar",
+                                            tint = AuroraColors.Mint,
+                                            modifier = Modifier.size(13.dp),
+                                        )
                                     }
                                 }
-                                Text(qTrack.artist, color = AuroraColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(qTrack.artist, color = AuroraColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (!isCur) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .auroraTactileClickable(pressedScale = 0.86f) { vm.removeFromQueueAt(idx) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus dari antrean",
+                                        tint = AuroraColors.TextTertiary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1091,19 +1128,19 @@ private fun UtilityBarIcon(
 ) {
     Column(
         modifier = modifier
-            .height(52.dp)
+            .height(54.dp)
             .auroraTactileClickable(pressedScale = 0.88f, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.height(2.dp))
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = label,
             color = tint.copy(alpha = 0.88f),
-            fontSize = 9.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
-            letterSpacing = (-0.15).sp,
+            letterSpacing = (-0.1).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1248,7 +1285,13 @@ private fun AuroraLivingScrubber(
                         .border(0.8.dp, Color(0x36FFFFFF), CircleShape)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text(formatDuration(displayTime), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = formatDuration(displayTime),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = TabularTextStyle,
+                    )
                 }
             }
 
@@ -1282,14 +1325,32 @@ private fun AuroraLivingScrubber(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(formatDuration(displayTime), color = if (isDragging) Color.White else AuroraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = formatDuration(displayTime),
+                color = if (isDragging) Color.White else AuroraColors.TextSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                style = TabularTextStyle,
+            )
             if (sleepTimerRemaining != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Rounded.Bedtime, null, tint = AuroraColors.Cyan, modifier = Modifier.size(13.dp))
-                    Text(formatDuration(sleepTimerRemaining.toDouble()), color = AuroraColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = formatDuration(sleepTimerRemaining.toDouble()),
+                        color = AuroraColors.Cyan,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TabularTextStyle,
+                    )
                 }
             }
-            Text("-${formatDuration((safeDur - displayTime).coerceAtLeast(0.0))}", color = AuroraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = "-${formatDuration((safeDur - displayTime).coerceAtLeast(0.0))}",
+                color = AuroraColors.TextSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                style = TabularTextStyle,
+            )
         }
     }
 }
@@ -1299,38 +1360,103 @@ private fun SyncedLyricsStage(
     state: AuroraUiState,
     track: Track,
     vm: AuroraViewModel,
-    onOpenPoster: () -> Unit,
 ) {
     val lyricsObj = state.lyrics
     val lines = lyricsObj?.lines.orEmpty()
     val isSynced = lyricsObj?.isSynced == true
-    val adjustedTime = (state.currentTimeSeconds + state.lyricsTimingOffsetSeconds).coerceAtLeast(0.0)
-    val activeIdx = remember(lines, isSynced, adjustedTime) {
-        if (isSynced) LrcParser.findActiveIndex(lines, adjustedTime) else -1
-    }
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var userPausedAutoScroll by remember(track.id) { mutableStateOf(false) }
+    var manualScrollTick by remember(track.id) { mutableIntStateOf(0) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var hasInitialSnapped by remember(track.id, lines.size) { mutableStateOf(false) }
+    var scrollRequestNonce by remember(track.id) { mutableIntStateOf(0) }
+    var pendingTapScrollIndex by remember(track.id) { mutableIntStateOf(-1) }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress && !isProgrammaticScroll) {
-            userPausedAutoScroll = true
+    // Smooth 60fps interpolated playback clock — keyed ONLY on (isPlaying, isSynced, track.id) so it NEVER restarts 10x/sec!
+    var interpolatedTimeSec by remember(track.id) { mutableFloatStateOf(state.currentTimeSeconds.toFloat()) }
+    val latestCurrentTime by rememberUpdatedState(state.currentTimeSeconds)
+    val latestPlaybackRate by rememberUpdatedState(state.playbackRate)
+    val latestTimingOffset by rememberUpdatedState(state.lyricsTimingOffsetSeconds)
+
+    LaunchedEffect(state.currentTimeSeconds, state.isPlaying, isSynced, track.id) {
+        if (!state.isPlaying || !isSynced) {
+            interpolatedTimeSec = state.currentTimeSeconds.toFloat()
         }
     }
-    LaunchedEffect(userPausedAutoScroll) {
+
+    LaunchedEffect(state.isPlaying, isSynced, track.id) {
+        interpolatedTimeSec = latestCurrentTime.toFloat()
+        if (!state.isPlaying || !isSynced) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                val target = latestCurrentTime
+                if (lastFrameNanos != 0L) {
+                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000.0).coerceIn(0.0, 0.05)
+                    val drift = target - interpolatedTimeSec.toDouble()
+                    interpolatedTimeSec = if (abs(drift) > 0.45) {
+                        target.toFloat()
+                    } else {
+                        val gentlePull = (drift * 0.12).coerceIn(-0.04, 0.04)
+                        (interpolatedTimeSec.toDouble() + dtSec * latestPlaybackRate + gentlePull)
+                            .coerceIn((target - 0.18).coerceAtLeast(0.0), target + 0.22)
+                            .toFloat()
+                    }
+                }
+                lastFrameNanos = frameNanos
+            }
+        }
+    }
+
+    val adjustedTimeProvider: () -> Double = {
+        (interpolatedTimeSec.toDouble() + latestTimingOffset.toDouble()).coerceAtLeast(0.0)
+    }
+
+    // derivedStateOf ensures SyncedLyricsStage & LazyColumn ONLY recompose on line changes (not 60-120x/sec)!
+    val activeIdx by remember(lines, isSynced, state.lyricsTimingOffsetSeconds, state.playbackRate) {
+        derivedStateOf {
+            if (isSynced) LrcParser.findActiveIndex(lines, adjustedTimeProvider(), state.playbackRate) else -1
+        }
+    }
+
+    // Reset manual-scroll auto-resume timer on EVERY scroll tick!
+    LaunchedEffect(
+        listState.isScrollInProgress,
+        listState.firstVisibleItemIndex,
+        listState.firstVisibleItemScrollOffset,
+    ) {
+        if (listState.isScrollInProgress && !isProgrammaticScroll) {
+            userPausedAutoScroll = true
+            manualScrollTick++
+        }
+    }
+    LaunchedEffect(userPausedAutoScroll, manualScrollTick) {
         if (userPausedAutoScroll) {
             delay(3_500L)
             userPausedAutoScroll = false
         }
     }
-    LaunchedEffect(activeIdx, isSynced, track.id, lines.size, userPausedAutoScroll) {
-        if (isSynced && !userPausedAutoScroll && activeIdx in lines.indices) {
-            val centerOffset = -(viewportHeightPx * 0.34f).roundToInt()
+
+    // Single programmatic scroll owner: upper-third centering (~35%), instant initial snap, zero competing animateScrollToItem calls!
+    LaunchedEffect(activeIdx, viewportHeightPx, isSynced, track.id, lines.size, userPausedAutoScroll, scrollRequestNonce) {
+        val targetIdx = if (pendingTapScrollIndex in lines.indices) {
+            val chosen = pendingTapScrollIndex
+            pendingTapScrollIndex = -1
+            chosen
+        } else {
+            activeIdx
+        }
+        if (isSynced && !userPausedAutoScroll && viewportHeightPx > 0 && targetIdx in lines.indices) {
+            val centerOffset = -(viewportHeightPx * 0.35f).roundToInt()
             isProgrammaticScroll = true
             try {
-                listState.animateScrollToItem(activeIdx, centerOffset)
+                if (!hasInitialSnapped) {
+                    listState.scrollToItem(targetIdx, centerOffset)
+                    hasInitialSnapped = true
+                } else {
+                    listState.animateScrollToItem(targetIdx, centerOffset)
+                }
             } finally {
                 isProgrammaticScroll = false
             }
@@ -1338,53 +1464,87 @@ private fun SyncedLyricsStage(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Clean Lyrics Toolbar: Language Switcher (Asli | ID | EN) + Compact Timing Calibration (-0.2s | 0.0s | +0.2s)
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf(LyricsTranslateLang.OFF to "Asli", LyricsTranslateLang.ID to "ID", LyricsTranslateLang.EN to "EN").forEach { (lang, label) ->
+                listOf(
+                    LyricsTranslateLang.OFF to "Asli",
+                    LyricsTranslateLang.ID to "ID",
+                    LyricsTranslateLang.EN to "EN",
+                ).forEach { (lang, label) ->
                     val sel = state.translateLang == lang
                     Box(
                         modifier = Modifier
+                            .auroraTactileClickable(pressedScale = 0.92f) { vm.setLyricsTranslation(lang) }
                             .clip(CircleShape)
-                            .background(if (sel) Color.White else Color(0x24FFFFFF))
-                            .clickable { vm.setLyricsTranslation(lang) }
+                            .background(if (sel) Color.White else Color(0x22FFFFFF))
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                     ) {
-                        Text(label, color = if (sel) Color.Black else Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-                if (lyricsObj != null && lyricsObj.source.isNotBlank()) {
-                    val badgeLabel = when {
-                        lyricsObj.source.equals("Lirik YT Music", ignoreCase = true) -> "Lirik YT Music"
-                        lyricsObj.isSynced -> "Sinkron"
-                        else -> lyricsObj.source
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (lyricsObj.isSynced) AuroraColors.Cyan.copy(alpha = 0.18f) else Color(0x24FFFFFF))
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                    ) {
                         Text(
-                            text = badgeLabel,
-                            color = if (lyricsObj.isSynced) AuroraColors.Cyan else Color.White.copy(alpha = 0.85f),
-                            fontSize = 10.5.sp,
+                            text = label,
+                            color = if (sel) Color.Black else Color.White.copy(alpha = 0.88f),
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0x24FFFFFF))
-                    .clickable(onClick = onOpenPoster)
-                    .padding(horizontal = 11.dp, vertical = 5.dp),
-            ) {
-                Text("Poster 3D", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+
+            if (isSynced) {
+                val offsetSec = state.lyricsTimingOffsetSeconds
+                val offsetLabel = if (abs(offsetSec) < 0.05f) {
+                    "0.0s"
+                } else {
+                    String.format(Locale.US, "%+.1fs", offsetSec)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x22FFFFFF))
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .auroraTactileClickable(pressedScale = 0.88f) {
+                                vm.setLyricsTimingOffset(((offsetSec - 0.2f) * 10f).roundToInt() / 10f)
+                            }
+                            .clip(CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text("-0.2", color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, style = TabularTextStyle)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .auroraTactileClickable(pressedScale = 0.90f) { vm.setLyricsTimingOffset(0f) }
+                            .clip(CircleShape)
+                            .background(if (abs(offsetSec) >= 0.05f) AuroraColors.Cyan.copy(alpha = 0.22f) else Color.Transparent)
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = offsetLabel,
+                            color = if (abs(offsetSec) >= 0.05f) AuroraColors.Cyan else Color.White.copy(alpha = 0.92f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TabularTextStyle,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .auroraTactileClickable(pressedScale = 0.88f) {
+                                vm.setLyricsTimingOffset(((offsetSec + 0.2f) * 10f).roundToInt() / 10f)
+                            }
+                            .clip(CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text("+0.2", color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, style = TabularTextStyle)
+                    }
+                }
             }
         }
 
@@ -1397,12 +1557,11 @@ private fun SyncedLyricsStage(
                 Text(
                     text = "Lirik tidak tersedia untuk lagu ini.",
                     color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 14.sp,
+                    fontSize = 14.5.sp,
                     textAlign = TextAlign.Center,
                 )
             }
         } else {
-            // Soft iOS-style vertical top & bottom fade masks on scrolling lyrics viewport
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1436,31 +1595,31 @@ private fun SyncedLyricsStage(
             ) {
                 LazyColumn(
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 28.dp, bottom = 110.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    contentPadding = PaddingValues(top = 36.dp, bottom = 140.dp),
                 ) {
                     itemsIndexed(lines, key = { idx, item -> "${track.id}_${item.id}_$idx" }) { idx, line ->
                         val isActive = isSynced && idx == activeIdx
                         val isPast = isSynced && activeIdx >= 0 && idx < activeIdx
                         val lineStart = line.timeSeconds ?: 0.0
                         val lineEnd = lines.getOrNull(idx + 1)?.timeSeconds ?: (lineStart + 4.2)
-                        val lineSpan = (lineEnd - lineStart).coerceAtLeast(0.8)
-                        val lineProgress = if (isSynced) ((adjustedTime - lineStart) / lineSpan).toFloat().coerceIn(0f, 1f) else 1f
 
+                        // Constant 22.sp Bold with GPU scaleX/scaleY from left-center pivot -> ZERO layout reflow jitter!
                         val lineScale by animateFloatAsState(
                             targetValue = when {
                                 !isSynced -> 1.0f
-                                isActive -> 1.035f
-                                else -> 0.96f
+                                isActive -> 1.05f
+                                else -> 0.90f
                             },
-                            animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessLow),
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessLow),
                             label = "lyricScale",
                         )
                         val lineAlpha by animateFloatAsState(
                             targetValue = when {
                                 !isSynced -> 0.92f
-                                isActive -> 1f
-                                abs(idx - activeIdx) <= 1 -> 0.58f
+                                isActive -> 1.0f
+                                isPast -> 0.30f
+                                abs(idx - activeIdx) <= 1 -> 0.52f
                                 else -> 0.34f
                             },
                             animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow),
@@ -1474,38 +1633,48 @@ private fun SyncedLyricsStage(
                                     scaleX = lineScale
                                     scaleY = lineScale
                                     alpha = lineAlpha
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
                                 }
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isActive) Color(0x1CFFFFFF) else Color.Transparent)
                                 .clickable(enabled = line.timeSeconds != null) {
                                     line.timeSeconds?.let { jumpTo ->
                                         userPausedAutoScroll = false
-                                        vm.seekAndPlay(jumpTo)
+                                        val seekTarget = (jumpTo - state.lyricsTimingOffsetSeconds.toDouble()).coerceAtLeast(0.0)
+                                        interpolatedTimeSec = seekTarget.toFloat()
+                                        vm.seekAndPlay(seekTarget)
+                                        pendingTapScrollIndex = idx
+                                        scrollRequestNonce++
                                     }
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                         ) {
                             if (isSynced) {
                                 KaraokeWordHighlightedText(
-                                    text = line.text,
+                                    line = line,
                                     isActive = isActive,
                                     isPast = isPast,
-                                    lineProgress = lineProgress,
-                                    fontSizeSp = if (isActive) 22f else 17f,
+                                    adjustedTimeProvider = adjustedTimeProvider,
+                                    lineStartSeconds = lineStart,
+                                    lineEndSeconds = lineEnd,
+                                    playbackRate = state.playbackRate,
                                 )
                             } else {
                                 Text(
                                     text = line.text,
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 18.sp,
-                                    lineHeight = 25.sp,
+                                    fontSize = 19.sp,
+                                    lineHeight = 26.sp,
                                 )
                             }
                             val tr = state.translatedLines?.getOrNull(idx)
                             if (state.translateLang != LyricsTranslateLang.OFF && !tr.isNullOrBlank()) {
-                                Spacer(Modifier.height(3.dp))
-                                Text(tr, color = if (isActive || !isSynced) AuroraColors.Cyan else AuroraColors.Cyan.copy(alpha = 0.55f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = tr,
+                                    color = if (isActive || !isSynced) AuroraColors.Cyan else AuroraColors.Cyan.copy(alpha = 0.55f),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
                             }
                         }
                     }
@@ -1519,26 +1688,16 @@ private fun SyncedLyricsStage(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xEE15161C))
-                            .border(0.8.dp, Color(0x33FFFFFF), CircleShape)
-                            .clickable {
+                            .auroraTactileClickable(pressedScale = 0.93f) {
                                 userPausedAutoScroll = false
-                                if (activeIdx in lines.indices) {
-                                    scope.launch {
-                                        val centerOffset = -(viewportHeightPx * 0.34f).roundToInt()
-                                        isProgrammaticScroll = true
-                                        try {
-                                            listState.animateScrollToItem(activeIdx, centerOffset)
-                                        } finally {
-                                            isProgrammaticScroll = false
-                                        }
-                                    }
-                                }
+                                pendingTapScrollIndex = activeIdx
+                                scrollRequestNonce++
                             }
+                            .clip(CircleShape)
+                            .background(Color.White)
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Text("Ikuti lirik", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Ikuti lirik", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1548,40 +1707,85 @@ private fun SyncedLyricsStage(
 
 @Composable
 private fun KaraokeWordHighlightedText(
-    text: String,
+    line: LyricLine,
     isActive: Boolean,
     isPast: Boolean,
-    lineProgress: Float,
-    fontSizeSp: Float,
+    adjustedTimeProvider: () -> Double,
+    lineStartSeconds: Double,
+    lineEndSeconds: Double,
+    playbackRate: Float,
 ) {
     if (!isActive) {
         Text(
-            text = text,
-            color = if (isPast) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.34f),
+            text = line.text,
+            color = if (isPast) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.90f),
             fontWeight = FontWeight.Bold,
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.32f).sp,
+            fontSize = 22.sp,
+            lineHeight = 30.sp,
+            letterSpacing = (-0.3).sp,
         )
         return
     }
-    val words = remember(text) { text.split(" ") }
-    val annotated = buildAnnotatedString {
-        words.forEachIndexed { i, word ->
-            val wordStart = i.toFloat() / words.size.coerceAtLeast(1)
-            val wordEnd = (i + 1).toFloat() / words.size.coerceAtLeast(1)
-            val lit = ((lineProgress - wordStart) / (wordEnd - wordStart).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
-            val wordColor = when {
-                lit >= 0.72f -> Color.White
-                lit > 0.15f -> Color.White.copy(alpha = 0.86f)
-                else -> Color.White.copy(alpha = 0.44f)
+
+    // Read 60fps interpolated clock ONLY on the single active lyric line!
+    val adjustedTimeSeconds = adjustedTimeProvider()
+
+    // 1) Exact Enhanced LRC word/syllable timestamps (<mm:ss.xx>) preserving exact source spacing
+    if (line.words.isNotEmpty()) {
+        val lead = 0.15 * playbackRate.coerceIn(0.65f, 1.5f).toDouble()
+        val now = adjustedTimeSeconds + lead
+        val annotated = buildAnnotatedString {
+            line.words.forEachIndexed { i, w ->
+                val nextT = line.words.getOrNull(i + 1)?.timeSeconds ?: (w.timeSeconds + 0.45)
+                val lit = ((now - w.timeSeconds) / (nextT - w.timeSeconds).coerceAtLeast(0.15)).toFloat().coerceIn(0f, 1f)
+                val wordColor = when {
+                    lit >= 0.65f -> Color.White
+                    lit > 0.10f -> Color.White.copy(alpha = 0.82f)
+                    else -> Color.White.copy(alpha = 0.36f)
+                }
+                withStyle(SpanStyle(color = wordColor, fontWeight = FontWeight.Bold)) {
+                    append(w.text)
+                }
             }
-            withStyle(SpanStyle(color = wordColor, fontWeight = FontWeight.ExtraBold)) {
+        }
+        Text(text = annotated, fontSize = 22.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp)
+        return
+    }
+
+    // 2) Char-weighted, CJK-safe vocal-paced smooth karaoke fill
+    val progress = LrcParser.computeVocalKaraokeProgress(
+        text = line.text,
+        currentSeconds = adjustedTimeSeconds,
+        lineStartSeconds = lineStartSeconds,
+        lineEndSeconds = lineEndSeconds,
+        playbackRate = playbackRate,
+    )
+    val words = remember(line.text) { line.text.split(" ") }
+    val wordWeights = remember(words) {
+        words.map { w -> LrcParser.computeVocalCharWeight(w) }
+    }
+    val totalWeight = remember(wordWeights) { wordWeights.sum().coerceAtLeast(1.0) }
+
+    val annotated = buildAnnotatedString {
+        var acc = 0.0
+        words.forEachIndexed { i, word ->
+            val w = wordWeights[i]
+            val startFrac = (acc / totalWeight).toFloat()
+            acc += w
+            val endFrac = (acc / totalWeight).toFloat()
+            val lit = ((progress - startFrac) / (endFrac - startFrac).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+            val wordColor = when {
+                lit >= 0.68f -> Color.White
+                lit > 0.12f -> Color.White.copy(alpha = 0.82f)
+                else -> Color.White.copy(alpha = 0.36f)
+            }
+            withStyle(SpanStyle(color = wordColor, fontWeight = FontWeight.Bold)) {
                 append(word)
             }
             if (i < words.lastIndex) append(" ")
         }
     }
-    Text(text = annotated, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.32f).sp)
+    Text(text = annotated, fontSize = 22.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp)
 }
 
 @Composable

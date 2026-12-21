@@ -54,11 +54,9 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
@@ -66,6 +64,8 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -81,7 +81,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -100,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.aurora.music.data.OfflineAndStatsStore
 import com.aurora.music.model.CollectionKind
 import com.aurora.music.model.LocalPlaylist
 import com.aurora.music.model.MusicCollectionItem
@@ -119,6 +119,7 @@ import com.aurora.music.ui.components.StreakBannerCard
 import com.aurora.music.ui.theme.AuroraColors
 import com.aurora.music.ui.theme.AuroraHairlineDivider
 import com.aurora.music.ui.theme.AuroraSwitch
+import com.aurora.music.ui.theme.TabularTextStyle
 import com.aurora.music.ui.theme.auroraTactileClickable
 import java.util.Calendar
 import java.util.Locale
@@ -448,7 +449,7 @@ fun HomeScreen(
     }
 
     val moodChips = remember {
-        listOf("Podcasts", "Feel good", "Relax", "Energize", "Sad", "Commute", "Focus", "Workout")
+        listOf("Santai", "Fokus", "Olahraga", "Perjalanan", "Pesta", "Galau", "Senja", "Akustik")
     }
 
     PullToRefreshBox(
@@ -460,44 +461,34 @@ fun HomeScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = bottomInset),
+            contentPadding = PaddingValues(top = 10.dp, bottom = bottomInset),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Clean Non-Overlapping Header ("Beranda" eyebrow + Time-Aware Greeting + Telegram-Style Animated Emoji)
+            // Clean Greeting Header (no redundant "Beranda" eyebrow — keeps animated greeting emoji + user name!)
             item {
                 val period = remember { currentGreetingPeriod() }
                 val headline = remember(state.session.isSignedIn, state.session.displayName, period) {
                     formatHomeGreetingHeadline(state.session.isSignedIn, state.session.displayName, period)
                 }
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "Beranda",
-                        color = AuroraColors.TextSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = headline,
+                        color = Color.White,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.55).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = headline,
-                            color = Color.White,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.6).sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        AnimatedTelegramGreetingEmoji(period = period)
-                    }
+                    AnimatedTelegramGreetingEmoji(period = period)
                 }
             }
 
@@ -512,7 +503,7 @@ fun HomeScreen(
                 }
             }
 
-            // 2×3 Speed Dial Grid (Exact iOS 48dp cover, 12dp radius, cardSurface, cyan active hairline)
+            // 2×3 Speed Dial Grid (clean tonal surface, cyan highlight border only on active playing track)
             if (speedDialTracks.isNotEmpty()) {
                 item {
                     Column(
@@ -534,10 +525,12 @@ fun HomeScreen(
                                             }
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(AuroraColors.Surface)
-                                            .border(
-                                                width = 0.75.dp,
-                                                color = if (isCurrent) AuroraColors.Cyan.copy(alpha = 0.55f) else AuroraColors.HairlineBorder,
-                                                shape = RoundedCornerShape(12.dp),
+                                            .then(
+                                                if (isCurrent) {
+                                                    Modifier.border(0.85.dp, AuroraColors.Cyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                                } else {
+                                                    Modifier
+                                                },
                                             )
                                             .padding(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -555,9 +548,9 @@ fun HomeScreen(
                                         Text(
                                             text = track.title,
                                             color = Color.White,
-                                            fontSize = 12.sp,
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            lineHeight = 15.sp,
+                                            lineHeight = 16.sp,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
@@ -571,7 +564,7 @@ fun HomeScreen(
                 }
             }
 
-            // Listening Streak Banner Card (Exact iOS Flame Radial Aura Card)
+            // Listening Streak Banner Card
             item {
                 StreakBannerCard(
                     streakDays = state.streakDays,
@@ -581,7 +574,7 @@ fun HomeScreen(
                 )
             }
 
-            // 8 Mood Chips Row (Exact iOS Capsule pills)
+            // Indonesian Mood Chips Row (borderless clean tonal pills)
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -593,13 +586,12 @@ fun HomeScreen(
                                 .auroraTactileClickable(pressedScale = 0.93f) { onSearchMood(mood) }
                                 .clip(CircleShape)
                                 .background(AuroraColors.Surface)
-                                .border(0.7.dp, AuroraColors.HairlineBorder, CircleShape)
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
                         ) {
                             Text(
                                 text = mood,
-                                color = Color.White.copy(alpha = 0.90f),
-                                fontSize = 14.sp,
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
@@ -687,7 +679,6 @@ fun HomeScreen(
                                 .padding(horizontal = 16.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(AuroraColors.Surface)
-                                .border(0.65.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp))
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
@@ -1221,8 +1212,21 @@ fun SearchScreen(
 }
 
 // ============================================================================
-// TAB 3 — PUSTAKA (1:1 Port of iOS `LibraryView.swift`)
+// TAB 3 — PUSTAKA (Aurora v1.6.0 Flagship Unified Library — 1:1 with iOS v1.6.0)
 // ============================================================================
+
+private enum class LibrarySortOrder(val label: String) {
+    RECENT("Terbaru"),
+    ALPHA("A–Z"),
+    COUNT("Jumlah Lagu"),
+}
+
+private data class LibraryArtistBucket(
+    val name: String,
+    val tracks: List<Track>,
+    val totalPlays: Int,
+    val artworkUrl: String?,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1235,8 +1239,7 @@ fun LibraryScreen(
 ) {
     val likedIds = remember(state.likedTracks) { state.likedTracks.map { it.id }.toSet() }
     val offlineIds = remember(state.offlineTracks) { state.offlineTracks.map { it.id }.toSet() }
-    val dockBottom = rememberDockBottomInset(state.currentTrack != null)
-    val bottomInset = dockBottom + 64.dp
+    val bottomInset = rememberDockBottomInset(state.currentTrack != null)
 
     state.selectedCollection?.let { detail ->
         CollectionDetailScreen(
@@ -1260,33 +1263,149 @@ fun LibraryScreen(
         return
     }
 
-    val segments = remember { listOf("Semua", "Playlist", "Lagu", "Album", "Diunduh") }
-    var selectedSegment by remember { mutableIntStateOf(1) } // Default "Playlist" matching iOS!
+    val segments = remember { listOf("Semua", "Playlist", "Lagu", "Album", "Artis", "Diunduh") }
+    var selectedSegment by remember { mutableIntStateOf(0) } // Default "Semua" (unified flagship view!)
     var isGridView by remember { mutableStateOf(true) }
-    var sortAscending by remember { mutableStateOf(false) }
+    var sortOrder by remember { mutableStateOf(LibrarySortOrder.RECENT) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var libraryQuery by remember { mutableStateOf("") }
     var showCreatePlaylistSheet by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
-    var syncToYt by remember { mutableStateOf(state.session.isSignedIn) }
 
-    val topTracks = remember(state.statsById, state.history) {
+    val q = libraryQuery.trim().lowercase(Locale.ROOT)
+    val remoteCountRegex = remember { Regex("(\\d+)\\s*(?:lagu|track|song|item)", RegexOption.IGNORE_CASE) }
+    fun parseSubtitleTrackCount(subtitle: String): Int {
+        return remoteCountRegex.find(subtitle)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    }
+
+    val recentUnique = remember(state.history) {
+        state.history.map { it.track }.distinctBy { it.id }
+    }
+    val allTimeTopTracks = remember(state.statsById, recentUnique) {
         val ranked = state.statsById.values.sortedByDescending { it.playCount }.map { it.track }
-        if (ranked.isNotEmpty()) ranked else state.history.map { it.track }.distinctBy { it.id }
+        if (ranked.isNotEmpty()) ranked else recentUnique
     }
-    val smartMonthly = remember(topTracks) {
-        LocalPlaylist(id = "smart_monthly", title = "Terpopuler Bulanan", tracks = topTracks.take(25))
+
+    // Real time-windowed Smart Collections based strictly on real play timestamps!
+    val weeklyTracks = remember(state.history, state.statsById) {
+        OfflineAndStatsStore.buildTimeWindowTopTracks(state.history, state.statsById, windowDays = 7, limit = 20)
     }
-    val smartWeekly = remember(topTracks) {
-        LocalPlaylist(id = "smart_weekly", title = "Terpopuler Mingguan", tracks = topTracks.take(15))
+    val monthlyTracks = remember(state.history, state.statsById) {
+        OfflineAndStatsStore.buildTimeWindowTopTracks(state.history, state.statsById, windowDays = 30, limit = 30)
     }
-    val totalStorage = remember(state.offlineTracks) {
-        formatStorageSize(state.offlineTracks.sumOf { it.fileSizeBytes })
+    val smartWeekly = remember(weeklyTracks) {
+        LocalPlaylist(id = "smart_weekly", title = "Terpopuler Minggu Ini", tracks = weeklyTracks)
     }
-    val sortedRemote = remember(state.ytPlaylists, sortAscending) {
-        if (sortAscending) state.ytPlaylists.sortedBy { it.title.lowercase() } else state.ytPlaylists
+    val smartMonthly = remember(monthlyTracks) {
+        LocalPlaylist(id = "smart_monthly", title = "Terpopuler Bulan Ini", tracks = monthlyTracks)
     }
-    val albumCollections = remember(state.ytPlaylists, state.homeShelves) {
-        val fromYt = state.ytPlaylists.filter { it.kind == CollectionKind.ALBUM }
-        if (fromYt.isNotEmpty()) fromYt else state.homeShelves.flatMap { it.collections }.filter { it.kind == CollectionKind.ALBUM }.distinctBy { it.id }
+
+    val totalOfflineBytes = remember(state.offlineTracks) { state.offlineTracks.sumOf { it.fileSizeBytes } }
+    val totalStorage = remember(totalOfflineBytes) { formatStorageSize(totalOfflineBytes) }
+
+    val sortedLocalPlaylists = remember(state.localPlaylists, state.pinnedPlaylistIds, sortOrder, q) {
+        val filtered = if (q.isEmpty()) state.localPlaylists else state.localPlaylists.filter { pl ->
+            pl.title.lowercase(Locale.ROOT).contains(q) || pl.tracks.any {
+                it.title.lowercase(Locale.ROOT).contains(q) || it.artist.lowercase(Locale.ROOT).contains(q)
+            }
+        }
+        val comparator = when (sortOrder) {
+            LibrarySortOrder.RECENT -> compareByDescending<LocalPlaylist> { state.pinnedPlaylistIds.contains(it.id) }
+                .thenByDescending { it.updatedAt }
+            LibrarySortOrder.ALPHA -> compareByDescending<LocalPlaylist> { state.pinnedPlaylistIds.contains(it.id) }
+                .thenBy { it.title.lowercase(Locale.ROOT) }
+            LibrarySortOrder.COUNT -> compareByDescending<LocalPlaylist> { state.pinnedPlaylistIds.contains(it.id) }
+                .thenByDescending { it.tracks.size }
+        }
+        filtered.sortedWith(comparator)
+    }
+
+    val visibleSmartPlaylists = remember(smartWeekly, smartMonthly, q) {
+        listOf(smartWeekly, smartMonthly).filter { pl ->
+            pl.tracks.isNotEmpty() && (q.isEmpty() || pl.title.lowercase(Locale.ROOT).contains(q))
+        }
+    }
+
+    val sortedRemotePlaylists = remember(state.ytPlaylists, sortOrder, q) {
+        val filtered = state.ytPlaylists.filter { it.kind != CollectionKind.ALBUM }.filter { col ->
+            q.isEmpty() || col.title.lowercase(Locale.ROOT).contains(q) || col.subtitle.lowercase(Locale.ROOT).contains(q)
+        }
+        when (sortOrder) {
+            LibrarySortOrder.ALPHA -> filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
+            LibrarySortOrder.COUNT -> filtered.sortedByDescending { parseSubtitleTrackCount(it.subtitle) }
+            LibrarySortOrder.RECENT -> filtered
+        }
+    }
+
+    val filteredLikedTracks = remember(state.likedTracks, sortOrder, q) {
+        val filtered = if (q.isEmpty()) state.likedTracks else state.likedTracks.filter {
+            it.title.lowercase(Locale.ROOT).contains(q) || it.artist.lowercase(Locale.ROOT).contains(q)
+        }
+        when (sortOrder) {
+            LibrarySortOrder.ALPHA -> filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
+            LibrarySortOrder.COUNT -> filtered.sortedByDescending { state.statsById[it.id]?.playCount ?: 0 }
+            LibrarySortOrder.RECENT -> filtered
+        }
+    }
+
+    // Real saved albums from YouTube Music `FEmusic_liked_albums` (fallback to YT library / home albums)
+    val filteredAlbums = remember(state.ytAlbums, state.ytPlaylists, state.homeShelves, sortOrder, q) {
+        val primary = when {
+            state.ytAlbums.isNotEmpty() -> state.ytAlbums
+            state.ytPlaylists.any { it.kind == CollectionKind.ALBUM } -> state.ytPlaylists.filter { it.kind == CollectionKind.ALBUM }
+            else -> state.homeShelves.flatMap { it.collections }.filter { it.kind == CollectionKind.ALBUM }.distinctBy { it.id }
+        }
+        val filtered = if (q.isEmpty()) primary else primary.filter {
+            it.title.lowercase(Locale.ROOT).contains(q) || it.subtitle.lowercase(Locale.ROOT).contains(q)
+        }
+        when (sortOrder) {
+            LibrarySortOrder.ALPHA -> filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
+            LibrarySortOrder.COUNT -> filtered.sortedByDescending { parseSubtitleTrackCount(it.subtitle) }
+            LibrarySortOrder.RECENT -> filtered
+        }
+    }
+
+    val filteredArtists = remember(state.statsById, state.likedTracks, recentUnique, sortOrder, q) {
+        val allPool = (state.statsById.values.map { it.track } + state.likedTracks + recentUnique).distinctBy { it.id }
+        val grouped = allPool
+            .filter { it.artist.isNotBlank() && !it.artist.equals("YouTube Music", ignoreCase = true) }
+            .groupBy { it.artist.trim().lowercase(Locale.ROOT) }
+            .map { (_, artistTracks) ->
+                val displayName = artistTracks.first().artist.trim()
+                val plays = artistTracks.sumOf { state.statsById[it.id]?.playCount ?: 1 }
+                LibraryArtistBucket(
+                    name = displayName,
+                    tracks = artistTracks,
+                    totalPlays = plays,
+                    artworkUrl = artistTracks.firstOrNull()?.upgradedArtworkUrl(),
+                )
+            }
+            .filter { q.isEmpty() || it.name.lowercase(Locale.ROOT).contains(q) }
+        when (sortOrder) {
+            LibrarySortOrder.ALPHA -> grouped.sortedBy { it.name.lowercase(Locale.ROOT) }
+            LibrarySortOrder.COUNT -> grouped.sortedByDescending { it.tracks.size }
+            LibrarySortOrder.RECENT -> grouped.sortedByDescending { it.totalPlays }
+        }
+    }
+
+    val filteredOffline = remember(state.offlineTracks, sortOrder, q) {
+        val filtered = if (q.isEmpty()) state.offlineTracks else state.offlineTracks.filter {
+            it.track.title.lowercase(Locale.ROOT).contains(q) || it.track.artist.lowercase(Locale.ROOT).contains(q)
+        }
+        when (sortOrder) {
+            LibrarySortOrder.ALPHA -> filtered.sortedBy { it.track.title.lowercase(Locale.ROOT) }
+            LibrarySortOrder.COUNT -> filtered.sortedByDescending { it.fileSizeBytes }
+            LibrarySortOrder.RECENT -> filtered.sortedByDescending { it.downloadedAt }
+        }
+    }
+
+    val segmentCountLabel = when (selectedSegment) {
+        0 -> "${sortedLocalPlaylists.size + visibleSmartPlaylists.size + sortedRemotePlaylists.size + filteredAlbums.size} koleksi"
+        1 -> "${sortedLocalPlaylists.size + visibleSmartPlaylists.size + sortedRemotePlaylists.size} playlist"
+        2 -> "${filteredLikedTracks.size} lagu"
+        3 -> "${filteredAlbums.size} album"
+        4 -> "${filteredArtists.size} artis"
+        else -> "${filteredOffline.size} lagu"
     }
 
     Box(
@@ -1297,15 +1416,15 @@ fun LibraryScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 10.dp, bottom = bottomInset),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Header + 5 Underline Tabs (Exact iOS Frames 00:14–00:15)
+            // 1. Clean Header + Inline Library Search + 6 Underline Segments
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -1317,9 +1436,9 @@ fun LibraryScreen(
                         Text(
                             text = "Pustaka",
                             color = Color.White,
-                            fontSize = 30.sp,
+                            fontSize = 28.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.6).sp,
+                            letterSpacing = (-0.55).sp,
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1327,9 +1446,20 @@ fun LibraryScreen(
                         ) {
                             Row(
                                 modifier = Modifier
+                                    .auroraTactileClickable(pressedScale = 0.94f, onClick = onOpenSpotifyImporter)
+                                    .clip(CircleShape)
+                                    .background(AuroraColors.Surface)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, null, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(16.dp))
+                                Text("Impor", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Row(
+                                modifier = Modifier
                                     .auroraTactileClickable(pressedScale = 0.94f) {
                                         newPlaylistName = ""
-                                        syncToYt = state.session.isSignedIn
                                         showCreatePlaylistSheet = true
                                     }
                                     .clip(CircleShape)
@@ -1339,25 +1469,47 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(Icons.Rounded.Add, null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                Text("Buat Playlist", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .auroraTactileClickable(pressedScale = 0.94f, onClick = onOpenSpotifyImporter)
-                                    .clip(CircleShape)
-                                    .background(Color(0x291CBA54))
-                                    .border(0.8.dp, Color(0x521FDB66), CircleShape)
-                                    .padding(horizontal = 11.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(Icons.Rounded.CloudDownload, null, tint = Color(0xFF1FDB66), modifier = Modifier.size(15.dp))
-                                Text("Spotify", color = Color(0xFF1FDB66), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Buat", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
-                    // 5 Horizontal Underline Tabs
+                    // Inline Library Search / Filter Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .clip(CircleShape)
+                            .background(AuroraColors.Surface)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = AuroraColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (libraryQuery.isEmpty()) {
+                                Text("Cari di pustaka...", color = AuroraColors.TextTertiary, fontSize = 14.sp)
+                            }
+                            BasicTextField(
+                                value = libraryQuery,
+                                onValueChange = { libraryQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                                cursorBrush = SolidColor(AuroraColors.Cyan),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (libraryQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cancel,
+                                contentDescription = "Hapus filter",
+                                tint = AuroraColors.TextTertiary,
+                                modifier = Modifier.size(18.dp).clickable { libraryQuery = "" },
+                            )
+                        }
+                    }
+
+                    // 6 Horizontal Underline Tabs: Semua | Playlist | Lagu | Album | Artis | Diunduh
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -1369,7 +1521,7 @@ fun LibraryScreen(
                                     .width(IntrinsicSize.Max)
                                     .clickable { selectedSegment = idx },
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     text = title,
@@ -1390,7 +1542,7 @@ fun LibraryScreen(
                 }
             }
 
-            // Sort & Grid/List Toolbar
+            // 2. Working Sort Menu + Accurate Per-Segment Count + Grid/List Toggle
             item {
                 Row(
                     modifier = Modifier
@@ -1399,73 +1551,344 @@ fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(AuroraColors.Surface)
-                            .clickable { sortAscending = !sortAscending }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            text = if (sortAscending) "Urut A-Z" else "Tanggal ditambahkan",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Icon(
-                            imageVector = if (sortAscending) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
-                        )
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .auroraTactileClickable(pressedScale = 0.94f) { sortMenuExpanded = true }
+                                .clip(CircleShape)
+                                .background(AuroraColors.Surface)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(
+                                text = sortOrder.label,
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                            modifier = Modifier.background(AuroraColors.Elevated),
+                        ) {
+                            LibrarySortOrder.entries.forEach { opt ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = opt.label,
+                                            color = if (sortOrder == opt) AuroraColors.Cyan else Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (sortOrder == opt) FontWeight.Bold else FontWeight.Medium,
+                                        )
+                                    },
+                                    onClick = {
+                                        sortOrder = opt
+                                        sortMenuExpanded = false
+                                    },
+                                )
+                            }
+                        }
                     }
 
                     Spacer(Modifier.weight(1f))
 
                     Text(
-                        text = "${sortedRemote.size + state.localPlaylists.size + 2} playlist",
+                        text = segmentCountLabel,
                         color = AuroraColors.TextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
+                        style = TabularTextStyle,
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .clickable { isGridView = !isGridView },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isGridView) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.List,
-                            contentDescription = "Ubah tampilan grid atau daftar",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp),
-                        )
+                    if (selectedSegment == 0 || selectedSegment == 1 || selectedSegment == 3) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .auroraTactileClickable(pressedScale = 0.90f) { isGridView = !isGridView },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (isGridView) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.List,
+                                contentDescription = "Ubah tampilan grid atau daftar",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            // Segment Body
+            // 3. Segment Body
             when (selectedSegment) {
-                0, 1 -> {
-                    // Playlists Grid or List
-                    val allLocal = listOf(smartMonthly, smartWeekly) + state.localPlaylists
-                    if (isGridView) {
+                0 -> {
+                    // SEMUA — True Unified Flagship View!
+                    if (q.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    LibraryQuickAccessCard(
+                                        icon = Icons.Rounded.Favorite,
+                                        iconTint = AuroraColors.Rose,
+                                        title = "Lagu Disukai",
+                                        subtitle = "${state.likedTracks.size} lagu",
+                                        onClick = { selectedSegment = 2 },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    LibraryQuickAccessCard(
+                                        icon = Icons.Rounded.BarChart,
+                                        iconTint = AuroraColors.Cyan,
+                                        title = "Sering Diputar",
+                                        subtitle = "${allTimeTopTracks.size} lagu",
+                                        onClick = {
+                                            vm.openLocalPlaylist(
+                                                LocalPlaylist("smart_top", "Sering Diputar", allTimeTopTracks.take(30)),
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    LibraryQuickAccessCard(
+                                        icon = Icons.Rounded.History,
+                                        iconTint = AuroraColors.Iris,
+                                        title = "Baru Diputar",
+                                        subtitle = "${recentUnique.size} lagu",
+                                        onClick = {
+                                            vm.openLocalPlaylist(
+                                                LocalPlaylist("smart_recent", "Baru Diputar", recentUnique.take(40)),
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    LibraryQuickAccessCard(
+                                        icon = Icons.Rounded.DownloadForOffline,
+                                        iconTint = AuroraColors.Mint,
+                                        title = "Koleksi Offline",
+                                        subtitle = "${state.offlineTracks.size} • $totalStorage",
+                                        onClick = { selectedSegment = 5 },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Pinned + Local + Smart + YouTube Playlists
+                    val combinedLocal = sortedLocalPlaylists + visibleSmartPlaylists
+                    if (combinedLocal.isNotEmpty() || sortedRemotePlaylists.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Playlist",
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                        if (isGridView) {
+                            item {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    combinedLocal.chunked(2).forEach { pair ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            pair.forEach { pl ->
+                                                val isCustom = state.localPlaylists.any { it.id == pl.id }
+                                                SmartPlaylistGridCard(
+                                                    playlist = pl,
+                                                    isPinned = state.pinnedPlaylistIds.contains(pl.id),
+                                                    onTogglePin = if (isCustom) {
+                                                        { vm.togglePinPlaylist(pl.id) }
+                                                    } else {
+                                                        null
+                                                    },
+                                                    onClick = { vm.openLocalPlaylist(pl) },
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                    sortedRemotePlaylists.chunked(2).forEach { pair ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            pair.forEach { col ->
+                                                AuroraCollectionCard(
+                                                    item = col,
+                                                    width = null,
+                                                    onClick = { vm.openCollection(col) },
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            items(combinedLocal, key = { "all_lpl_${it.id}" }) { pl ->
+                                val isCustom = state.localPlaylists.any { it.id == pl.id }
+                                LibraryPlaylistListRow(
+                                    playlist = pl,
+                                    isPinned = state.pinnedPlaylistIds.contains(pl.id),
+                                    onTogglePin = if (isCustom) {
+                                        { vm.togglePinPlaylist(pl.id) }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = { vm.openLocalPlaylist(pl) },
+                                )
+                            }
+                            items(sortedRemotePlaylists, key = { "all_rpl_${it.id}" }) { col ->
+                                LibraryRemoteCollectionRow(col = col, onClick = { vm.openCollection(col) })
+                            }
+                        }
+                    }
+
+                    // Circular Top Artists Rail
+                    if (filteredArtists.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Artis Teratas", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Lihat semua",
+                                        color = AuroraColors.Cyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable { selectedSegment = 4 },
+                                    )
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    items(filteredArtists.take(12), key = { "rail_art_${it.name}" }) { artist ->
+                                        Column(
+                                            modifier = Modifier
+                                                .width(82.dp)
+                                                .auroraTactileClickable(pressedScale = 0.94f) {
+                                                    vm.openLocalPlaylist(
+                                                        LocalPlaylist("artist_${artist.name.hashCode()}", artist.name, artist.tracks),
+                                                    )
+                                                },
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            AsyncImage(
+                                                model = artist.artworkUrl,
+                                                contentDescription = artist.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(76.dp)
+                                                    .clip(CircleShape)
+                                                    .background(AuroraColors.Surface),
+                                            )
+                                            Text(
+                                                text = artist.name,
+                                                color = Color.White,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Real Saved Albums Section
+                    if (filteredAlbums.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Album Tersimpan", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Lihat semua",
+                                        color = AuroraColors.Cyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable { selectedSegment = 3 },
+                                    )
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    items(filteredAlbums.take(12), key = { "rail_alb_${it.id}" }) { album ->
+                                        AuroraCollectionCard(
+                                            item = album,
+                                            width = 144.dp,
+                                            onClick = { vm.openCollection(album) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!state.session.isSignedIn && combinedLocal.isEmpty() && filteredLikedTracks.isEmpty() && filteredOffline.isEmpty()) {
+                        item { SignInInlineCard(onSignIn = onOpenLogin) }
+                    }
+                }
+
+                1 -> {
+                    // PLAYLIST
+                    val combinedLocal = sortedLocalPlaylists + visibleSmartPlaylists
+                    if (combinedLocal.isEmpty() && sortedRemotePlaylists.isEmpty()) {
+                        item {
+                            Text(
+                                text = if (q.isNotEmpty()) "Tidak ada playlist cocok untuk \"$libraryQuery\"." else "Belum ada playlist. Ketuk \"Buat\" di kanan atas untuk memulai.",
+                                color = AuroraColors.TextSecondary,
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        }
+                    } else if (isGridView) {
                         item {
                             Column(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                allLocal.chunked(2).forEach { pair ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
+                                combinedLocal.chunked(2).forEach { pair ->
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         pair.forEach { pl ->
+                                            val isCustom = state.localPlaylists.any { it.id == pl.id }
                                             SmartPlaylistGridCard(
                                                 playlist = pl,
+                                                isPinned = state.pinnedPlaylistIds.contains(pl.id),
+                                                onTogglePin = if (isCustom) {
+                                                    { vm.togglePinPlaylist(pl.id) }
+                                                } else {
+                                                    null
+                                                },
                                                 onClick = { vm.openLocalPlaylist(pl) },
                                                 modifier = Modifier.weight(1f),
                                             )
@@ -1473,11 +1896,8 @@ fun LibraryScreen(
                                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                                     }
                                 }
-                                sortedRemote.chunked(2).forEach { pair ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
+                                sortedRemotePlaylists.chunked(2).forEach { pair ->
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         pair.forEach { col ->
                                             AuroraCollectionCard(
                                                 item = col,
@@ -1492,116 +1912,34 @@ fun LibraryScreen(
                             }
                         }
                     } else {
-                        items(allLocal, key = { "lpl_${it.id}" }) { pl ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .auroraTactileClickable(pressedScale = 0.975f) { vm.openLocalPlaylist(pl) }
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(AuroraColors.Surface)
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                PlaylistCollageArtwork(
-                                    tracks = pl.tracks,
-                                    modifier = Modifier.size(52.dp),
-                                    cornerRadius = 10.dp,
-                                    iconSize = 22.dp,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(pl.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${pl.tracks.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.sp)
-                                }
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(18.dp))
-                            }
+                        items(combinedLocal, key = { "lpl_${it.id}" }) { pl ->
+                            val isCustom = state.localPlaylists.any { it.id == pl.id }
+                            LibraryPlaylistListRow(
+                                playlist = pl,
+                                isPinned = state.pinnedPlaylistIds.contains(pl.id),
+                                onTogglePin = if (isCustom) {
+                                    { vm.togglePinPlaylist(pl.id) }
+                                } else {
+                                    null
+                                },
+                                onClick = { vm.openLocalPlaylist(pl) },
+                            )
                         }
-                        items(sortedRemote, key = { "rpl_${it.id}" }) { col ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .auroraTactileClickable(pressedScale = 0.975f) { vm.openCollection(col) }
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(AuroraColors.Surface)
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                AsyncImage(
-                                    model = col.thumbnailURL,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(AuroraColors.Elevated),
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(col.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(col.subtitle, color = AuroraColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-
-                    // "Koleksi" 4 Shortcut Rows (Exact Match to iOS Frame 00:14)
-                    item {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text("Koleksi", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                CollectionShortcutRow(
-                                    icon = Icons.Rounded.Favorite,
-                                    title = "Disukai",
-                                    detail = if (state.likedTracks.isNotEmpty() || state.session.isSignedIn) {
-                                        "${state.likedTracks.size} lagu"
-                                    } else {
-                                        "Masuk untuk sinkronisasi"
-                                    },
-                                    onClick = { selectedSegment = 2 },
-                                )
-                                CollectionShortcutRow(
-                                    icon = Icons.Rounded.DownloadForOffline,
-                                    title = "Diunduh",
-                                    detail = "${state.offlineTracks.size} lagu • $totalStorage",
-                                    onClick = { selectedSegment = 4 },
-                                )
-                                CollectionShortcutRow(
-                                    icon = Icons.Rounded.CloudDownload,
-                                    title = "Tersimpan di cache",
-                                    detail = "${state.history.size} lagu terakhir",
-                                    onClick = {
-                                        vm.openLocalPlaylist(
-                                            LocalPlaylist(
-                                                id = "cached_recent",
-                                                title = "Tersimpan di cache",
-                                                tracks = state.history.map { it.track }.distinctBy { it.id },
-                                            ),
-                                        )
-                                    },
-                                )
-                                CollectionShortcutRow(
-                                    icon = Icons.Rounded.Smartphone,
-                                    title = "Di perangkat",
-                                    detail = "${state.offlineTracks.size} file lokal",
-                                    onClick = { selectedSegment = 4 },
-                                )
-                            }
+                        items(sortedRemotePlaylists, key = { "rpl_${it.id}" }) { col ->
+                            LibraryRemoteCollectionRow(col = col, onClick = { vm.openCollection(col) })
                         }
                     }
                 }
 
                 2 -> {
-                    // Lagu (Disukai)
-                    if (state.likedTracks.isEmpty()) {
+                    // LAGU (Disukai)
+                    if (filteredLikedTracks.isEmpty()) {
                         item {
-                            if (!state.session.isSignedIn) {
+                            if (!state.session.isSignedIn && state.likedTracks.isEmpty()) {
                                 SignInInlineCard(onSignIn = onOpenLogin)
                             } else {
                                 Text(
-                                    text = "Belum ada lagu disukai. Ketuk ikon hati pada lagu favoritmu.",
+                                    text = if (q.isNotEmpty()) "Tidak ada lagu cocok untuk \"$libraryQuery\"." else "Belum ada lagu disukai. Ketuk ikon hati pada lagu favoritmu.",
                                     color = AuroraColors.TextSecondary,
                                     fontSize = 14.sp,
                                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -1610,41 +1948,12 @@ fun LibraryScreen(
                         }
                     } else {
                         item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .auroraTactileClickable { vm.playTrack(state.likedTracks.first(), state.likedTracks, QueueSource.LIBRARY) }
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .padding(vertical = 11.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Putar Semua", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .auroraTactileClickable { vm.playShuffled(state.likedTracks, QueueSource.LIBRARY) }
-                                        .clip(CircleShape)
-                                        .background(AuroraColors.Surface)
-                                        .padding(vertical = 11.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Rounded.Shuffle, null, tint = Color.White, modifier = Modifier.size(17.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Acak", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
+                            LibraryPlayShuffleBar(
+                                onPlayAll = { vm.playTrack(filteredLikedTracks.first(), filteredLikedTracks, QueueSource.LIBRARY) },
+                                onShuffle = { vm.playShuffled(filteredLikedTracks, QueueSource.LIBRARY) },
+                            )
                         }
-                        items(state.likedTracks, key = { "lk_${it.id}" }) { track ->
+                        items(filteredLikedTracks, key = { "lk_${it.id}" }) { track ->
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 AuroraTrackRow(
                                     track = track,
@@ -1654,7 +1963,7 @@ fun LibraryScreen(
                                     isOffline = offlineIds.contains(track.id),
                                     isDownloading = state.downloadingIds.contains(track.id),
                                     localPlaylists = state.localPlaylists,
-                                    onPlay = { vm.playTrack(track, state.likedTracks, QueueSource.LIBRARY) },
+                                    onPlay = { vm.playTrack(track, filteredLikedTracks, QueueSource.LIBRARY) },
                                     onToggleLike = { vm.toggleLike(track) },
                                     onDownload = { vm.downloadOffline(track) },
                                     onOpenPoster = { onOpenPoster(track) },
@@ -1670,25 +1979,25 @@ fun LibraryScreen(
                 }
 
                 3 -> {
-                    // Album
-                    if (!state.session.isSignedIn && albumCollections.isEmpty()) {
+                    // ALBUM (Real saved YT Music albums via FEmusic_liked_albums)
+                    if (!state.session.isSignedIn && filteredAlbums.isEmpty()) {
                         item { SignInInlineCard(onSignIn = onOpenLogin) }
-                    } else if (albumCollections.isEmpty()) {
+                    } else if (filteredAlbums.isEmpty()) {
                         item {
                             Text(
-                                text = "Belum ada album tersimpan di akun YouTube Music kamu.",
+                                text = if (q.isNotEmpty()) "Tidak ada album cocok untuk \"$libraryQuery\"." else "Belum ada album tersimpan di akun YouTube Music kamu.",
                                 color = AuroraColors.TextSecondary,
                                 fontSize = 14.sp,
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
-                    } else {
+                    } else if (isGridView) {
                         item {
                             Column(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                albumCollections.chunked(2).forEach { pair ->
+                                filteredAlbums.chunked(2).forEach { pair ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1706,12 +2015,75 @@ fun LibraryScreen(
                                 }
                             }
                         }
+                    } else {
+                        items(filteredAlbums, key = { "alb_${it.id}" }) { album ->
+                            LibraryRemoteCollectionRow(col = album, onClick = { vm.openCollection(album) })
+                        }
                     }
                 }
 
                 4 -> {
-                    // Diunduh (Offline)
-                    if (state.offlineTracks.isEmpty()) {
+                    // ARTIS
+                    if (filteredArtists.isEmpty()) {
+                        item {
+                            Text(
+                                text = if (q.isNotEmpty()) "Tidak ada artis cocok untuk \"$libraryQuery\"." else "Putar atau sukai beberapa lagu untuk membangun koleksi artis kamu.",
+                                color = AuroraColors.TextSecondary,
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    } else {
+                        items(filteredArtists, key = { "art_${it.name}" }) { artist ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .auroraTactileClickable(pressedScale = 0.975f) {
+                                        vm.openLocalPlaylist(
+                                            LocalPlaylist("artist_${artist.name.hashCode()}", artist.name, artist.tracks),
+                                        )
+                                    }
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(AuroraColors.Surface)
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                AsyncImage(
+                                    model = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(CircleShape)
+                                        .background(AuroraColors.Elevated),
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = artist.name,
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${artist.tracks.size} lagu • ${artist.totalPlays}x diputar",
+                                        color = AuroraColors.TextSecondary,
+                                        fontSize = 12.5.sp,
+                                        style = TabularTextStyle,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+
+                5 -> {
+                    // DIUNDUH (Offline) with storage summary bar + Putar Semua / Acak
+                    if (filteredOffline.isEmpty()) {
                         item {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 44.dp),
@@ -1719,13 +2091,69 @@ fun LibraryScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(Icons.Rounded.DownloadForOffline, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(38.dp))
-                                Text("Belum ada lagu offline", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                Text("Unduh lagu dari menu titik tiga atau Full Player untuk diputar tanpa internet.", color = AuroraColors.TextSecondary, fontSize = 12.sp, textAlign = TextAlign.Center)
+                                Text(
+                                    text = if (q.isNotEmpty()) "Tidak ada lagu offline cocok" else "Belum ada lagu offline",
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Unduh lagu dari menu titik tiga atau pemutar penuh untuk diputar tanpa internet.",
+                                    color = AuroraColors.TextSecondary,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     } else {
-                        val tracks = state.offlineTracks.map { it.track }
-                        items(state.offlineTracks, key = { "off_${it.id}" }) { rec ->
+                        val offlineTracksList = filteredOffline.map { it.track }
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(AuroraColors.Surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Penyimpanan Offline", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (state.maxOfflineMb > 0) "$totalStorage / ${state.maxOfflineMb} MB" else totalStorage,
+                                        color = AuroraColors.Mint,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        style = TabularTextStyle,
+                                    )
+                                }
+                                if (state.maxOfflineMb > 0) {
+                                    val frac = ((totalOfflineBytes / (1024.0 * 1024.0)) / state.maxOfflineMb.toDouble()).toFloat().coerceIn(0f, 1f)
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(AuroraColors.Elevated),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(frac.coerceAtLeast(0.03f))
+                                                .height(5.dp)
+                                                .clip(CircleShape)
+                                                .background(if (frac > 0.88f) AuroraColors.Rose else AuroraColors.Mint),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            LibraryPlayShuffleBar(
+                                onPlayAll = { vm.playTrack(offlineTracksList.first(), offlineTracksList, QueueSource.LIBRARY) },
+                                onShuffle = { vm.playShuffled(offlineTracksList, QueueSource.LIBRARY) },
+                            )
+                        }
+                        items(filteredOffline, key = { "off_${it.id}" }) { rec ->
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 AuroraTrackRow(
                                     track = rec.track,
@@ -1735,7 +2163,7 @@ fun LibraryScreen(
                                     isOffline = true,
                                     isDownloading = false,
                                     localPlaylists = state.localPlaylists,
-                                    onPlay = { vm.playTrack(rec.track, tracks, QueueSource.LIBRARY) },
+                                    onPlay = { vm.playTrack(rec.track, offlineTracksList, QueueSource.LIBRARY) },
                                     onToggleLike = { vm.toggleLike(rec.track) },
                                     onDownload = {},
                                     onOpenPoster = { onOpenPoster(rec.track) },
@@ -1751,33 +2179,9 @@ fun LibraryScreen(
                 }
             }
         }
-
-        // Exact iOS Floating Circular '+' Liquid Glass FAB (Frame 00:15 & 00:26 — adapts to 3-button or gesture nav!)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 18.dp, bottom = dockBottom - 4.dp)
-                .size(54.dp)
-                .auroraTactileClickable(pressedScale = 0.90f) {
-                    newPlaylistName = ""
-                    syncToYt = state.session.isSignedIn
-                    showCreatePlaylistSheet = true
-                }
-                .shadow(16.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
-                .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xE8242733), Color(0xF0151720)),
-                    ),
-                )
-                .border(0.9.dp, Color.White.copy(alpha = 0.28f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = "Buat playlist baru", tint = Color.White, modifier = Modifier.size(25.dp))
-        }
     }
 
-    // Exact iOS "Buat playlist" Modal Sheet (Frame 00:27)
+    // Clean "Buat playlist" Modal Sheet (no fake syncToYt switch!)
     if (showCreatePlaylistSheet) {
         ModalBottomSheet(
             onDismissRequest = { showCreatePlaylistSheet = false },
@@ -1832,23 +2236,6 @@ fun LibraryScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Sinkronkan playlist", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "CATATAN: Ini memungkinkan sinkronisasi dengan YouTube Music saat kamu sudah masuk.",
-                            color = AuroraColors.TextTertiary,
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                        )
-                    }
-                    AuroraSwitch(checked = syncToYt, onCheckedChange = { syncToYt = it })
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1875,7 +2262,7 @@ fun LibraryScreen(
                             }
                             .padding(horizontal = 22.dp, vertical = 10.dp),
                     ) {
-                        Text("Oke", color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Simpan", color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1884,51 +2271,211 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun SmartPlaylistGridCard(
-    playlist: LocalPlaylist,
+private fun LibraryQuickAccessCard(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.auroraTactileClickable(pressedScale = 0.955f, onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+    Row(
+        modifier = modifier
+            .auroraTactileClickable(pressedScale = 0.96f, onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .background(AuroraColors.Surface)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PlaylistCollageArtwork(
-            tracks = playlist.tracks,
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f),
-            cornerRadius = 14.dp,
-            iconSize = 36.dp,
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(playlist.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${playlist.tracks.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.sp)
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconTint.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = iconTint, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = AuroraColors.TextSecondary, fontSize = 12.sp, style = TabularTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun CollectionShortcutRow(
-    icon: ImageVector,
-    title: String,
-    detail: String,
+private fun LibraryPlayShuffleBar(
+    onPlayAll: () -> Unit,
+    onShuffle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .auroraTactileClickable(onClick = onPlayAll)
+                .clip(CircleShape)
+                .background(Color.White)
+                .padding(vertical = 11.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("Putar Semua", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .auroraTactileClickable(onClick = onShuffle)
+                .clip(CircleShape)
+                .background(AuroraColors.Surface)
+                .padding(vertical = 11.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Shuffle, null, tint = Color.White, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("Acak", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun LibraryPlaylistListRow(
+    playlist: LocalPlaylist,
+    isPinned: Boolean,
+    onTogglePin: (() -> Unit)?,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp)
+            .auroraTactileClickable(pressedScale = 0.975f, onClick = onClick)
+            .clip(RoundedCornerShape(14.dp))
+            .background(AuroraColors.Surface)
+            .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(icon, null, tint = Color.White.copy(alpha = 0.90f), modifier = Modifier.size(21.dp))
+        PlaylistCollageArtwork(
+            tracks = playlist.tracks,
+            modifier = Modifier.size(52.dp),
+            cornerRadius = 10.dp,
+            iconSize = 22.dp,
+        )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(detail, color = AuroraColors.TextTertiary, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (isPinned) {
+                    Icon(Icons.Rounded.PushPin, null, tint = AuroraColors.Cyan, modifier = Modifier.size(13.dp))
+                }
+                Text(
+                    text = playlist.title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text("${playlist.tracks.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.5.sp, style = TabularTextStyle)
+        }
+        if (onTogglePin != null) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .auroraTactileClickable(pressedScale = 0.88f, onClick = onTogglePin),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = if (isPinned) "Lepas sematan" else "Sematkan",
+                    tint = if (isPinned) AuroraColors.Cyan else AuroraColors.TextTertiary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun LibraryRemoteCollectionRow(
+    col: MusicCollectionItem,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .auroraTactileClickable(pressedScale = 0.975f, onClick = onClick)
+            .clip(RoundedCornerShape(14.dp))
+            .background(AuroraColors.Surface)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AsyncImage(
+            model = col.thumbnailURL,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(AuroraColors.Elevated),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(col.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(col.subtitle, color = AuroraColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun SmartPlaylistGridCard(
+    playlist: LocalPlaylist,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isPinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = modifier.auroraTactileClickable(pressedScale = 0.955f, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
+            PlaylistCollageArtwork(
+                tracks = playlist.tracks,
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 14.dp,
+                iconSize = 36.dp,
+            )
+            if (onTogglePin != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .size(28.dp)
+                        .auroraTactileClickable(pressedScale = 0.86f, onClick = onTogglePin)
+                        .clip(CircleShape)
+                        .background(if (isPinned) AuroraColors.Cyan else Color(0x88000000)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = if (isPinned) "Lepas sematan" else "Sematkan",
+                        tint = if (isPinned) Color.Black else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(playlist.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${playlist.tracks.size} lagu", color = AuroraColors.TextSecondary, fontSize = 12.5.sp, style = TabularTextStyle)
+        }
     }
 }
 
@@ -1940,7 +2487,6 @@ private fun SignInInlineCard(onSignIn: () -> Unit) {
             .padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(AuroraColors.Surface)
-            .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(20.dp))
             .padding(22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1949,7 +2495,7 @@ private fun SignInInlineCard(onSignIn: () -> Unit) {
         Text(
             "Sinkronkan seluruh Playlist, Liked Songs, dan Album langsung dari akun Google kamu.",
             color = AuroraColors.TextSecondary,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             textAlign = TextAlign.Center,
         )
         Box(
@@ -2001,9 +2547,9 @@ fun ProfileHubScreen(
                 Text(
                     text = "Kamu",
                     color = Color.White,
-                    fontSize = 30.sp,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.6).sp,
+                    letterSpacing = (-0.55).sp,
                 )
                 Box(
                     modifier = Modifier
@@ -2028,15 +2574,14 @@ fun ProfileHubScreen(
             )
         }
 
-        // Primary Grouped iOS Action List — Exact 5 Rows Matching iOS `ProfileHubView.swift` 1:1!
+        // Primary Grouped Action List
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(AuroraColors.Surface)
-                    .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp)),
+                    .background(AuroraColors.Surface),
             ) {
                 HubGroupRow(
                     icon = Icons.Rounded.History,
@@ -2064,8 +2609,8 @@ fun ProfileHubScreen(
 
                 HubGroupRow(
                     icon = Icons.Rounded.AutoAwesome,
-                    title = "Liquid Glass Settings",
-                    badge = "iOS 26",
+                    title = "Liquid Glass",
+                    badge = null,
                     onClick = onOpenLiquidSettings,
                 )
                 AuroraHairlineDivider(startIndent = 52.dp)
@@ -2079,7 +2624,7 @@ fun ProfileHubScreen(
             }
         }
 
-        // "YouTube Music" Account Sync Grouped Section (Exact Match to iOS ProfileHubView!)
+        // "YouTube Music" Account Sync Grouped Section
         item {
             Column(
                 modifier = Modifier
@@ -2090,7 +2635,7 @@ fun ProfileHubScreen(
                 Text(
                     text = "YouTube Music",
                     color = AuroraColors.TextSecondary,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
@@ -2099,8 +2644,7 @@ fun ProfileHubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(AuroraColors.Surface)
-                        .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp)),
+                        .background(AuroraColors.Surface),
                 ) {
                     // Account Header Row
                     Row(
@@ -2252,7 +2796,7 @@ private fun HubGroupRow(
             modifier = Modifier.weight(1f),
         )
         if (!badge.isNullOrBlank()) {
-            Text(badge, color = AuroraColors.TextTertiary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(badge, color = AuroraColors.TextTertiary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, style = TabularTextStyle)
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AuroraColors.TextTertiary, modifier = Modifier.size(18.dp))
     }

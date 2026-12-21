@@ -78,6 +78,7 @@ import com.aurora.music.ui.theme.AuroraColors
 import com.aurora.music.ui.theme.AuroraHairlineDivider
 import com.aurora.music.ui.theme.AuroraSlider
 import com.aurora.music.ui.theme.AuroraSwitch
+import com.aurora.music.ui.theme.TabularTextStyle
 import com.aurora.music.ui.theme.auroraTactileClickable
 import java.util.Locale
 import kotlin.math.abs
@@ -473,20 +474,21 @@ fun LiquidGlassSettingsScreen(state: AuroraUiState, vm: AuroraViewModel, onClose
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Liquid Glass Settings", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("Tahan & geser tombol navigasi di bawah untuk melihat refraksi kaca liquid", color = AuroraColors.TextSecondary, fontSize = 12.sp)
-                }
+                Text(
+                    text = "Tahan dan geser bilah navigasi di bawah untuk merasakan refraksi lensa secara langsung.",
+                    color = AuroraColors.TextSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                )
             }
 
-            // Mode Toggles Card (Exact iOS Green Toggles!)
+            // Mode Toggles Card
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(AuroraColors.Surface)
-                        .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp)),
+                        .background(AuroraColors.Surface),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -514,23 +516,22 @@ fun LiquidGlassSettingsScreen(state: AuroraUiState, vm: AuroraViewModel, onClose
                 }
             }
 
-            // Optik Liquid Loupe (iOS 26) Card
+            // Optik Liquid Loupe Card
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
                         .background(AuroraColors.Surface)
-                        .border(0.7.dp, AuroraColors.HairlineBorder, RoundedCornerShape(18.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "OPTIK LIQUID LOUPE (iOS 26)",
+                        text = "OPTIK LIQUID LOUPE",
                         color = AuroraColors.TextSecondary,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.9.sp,
+                        letterSpacing = 0.8.sp,
                     )
 
                     GlassSliderRow("Refraksi Kaca (Liquid Bend)", "${cfg.refraction.roundToInt()}", cfg.refraction, 0f..65f) { v ->
@@ -642,7 +643,7 @@ private fun GlassSliderRow(
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(valueText, color = AuroraColors.TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(valueText, color = AuroraColors.TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = TabularTextStyle)
         }
         AuroraSlider(value = value, valueRange = range, onValueChange = onChange, activeTrackColor = Color.White)
     }
@@ -845,13 +846,21 @@ fun ListenTogetherScreen(state: AuroraUiState, vm: AuroraViewModel, onClose: () 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Pendengar Aktif: ${room.peersCount}", color = AuroraColors.Mint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Pendengar Aktif: ${room.peersCount}",
+                        color = AuroraColors.Mint,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TabularTextStyle,
+                    )
                     if (!room.isHost && room.mode == ListenMode.INTERNET) {
                         Text(
-                            text = "Drift ${room.lastDriftMs} ms • NTP ${room.clockOffsetMs} ms",
-                            color = AuroraColors.TextTertiary,
-                            fontSize = 11.5.sp,
+                            text = "Tersinkron",
+                            color = AuroraColors.TextSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }

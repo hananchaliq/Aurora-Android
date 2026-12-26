@@ -454,45 +454,9 @@ fun FullPlayerScreen(
                 }
             }
 
-            // 1b. Shuffle Toast & SponsorBlock Notice Pills (1:1 iOS `FullPlayerView.swift`)
-            val activeToast = state.shuffleToastMessage
+            // 1b. SponsorBlock Notice Pill (1:1 iOS `FullPlayerView.swift`)
             val activeNotice = state.sponsorBlockNotice
-            if (activeToast != null) {
-                val isSmart = state.shuffleMode == ShuffleMode.SMART
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (isSmart) {
-                                    Brush.horizontalGradient(listOf(AuroraColors.Mint, AuroraColors.Cyan))
-                                } else {
-                                    Brush.horizontalGradient(listOf(AuroraColors.Elevated, AuroraColors.Elevated))
-                                },
-                            )
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isSmart) Icons.Rounded.AutoAwesome else Icons.Rounded.Shuffle,
-                            contentDescription = null,
-                            tint = if (isSmart) Color.Black else Color.White,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = activeToast,
-                            color = if (isSmart) Color.Black else Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            } else if (activeNotice != null) {
+            if (activeNotice != null) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                     contentAlignment = Alignment.Center,
